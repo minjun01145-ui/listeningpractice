@@ -1,7 +1,7 @@
 // Runs one Whisper job on the worker. Limits count only time while the page is
 // visible: Chrome pauses background tabs, and a wall-clock limit would then
 // cancel a healthy analysis as soon as the teacher came back to the tab.
-export function runSpeechWorker(worker, audio, { signal, language = 'en', progress = () => {}, loadingIdleMs = 120000, inferenceMs = 180000, tickMs = 1000, isHidden = () => Boolean(globalThis.document?.hidden) } = {}) {
+export function runSpeechWorker(worker, audio, { signal, language = 'en', engine = 'base', progress = () => {}, loadingIdleMs = 120000, inferenceMs = 180000, tickMs = 1000, isHidden = () => Boolean(globalThis.document?.hidden) } = {}) {
   return new Promise((resolve, reject) => {
     let phase = 'loading', active = 0, quiet = 0, settled = false, label = 'Whisper 모델 준비 중…';
     const started = Date.now();
@@ -34,7 +34,7 @@ export function runSpeechWorker(worker, audio, { signal, language = 'en', progre
     if (signal?.aborted) return abort();
     signal?.addEventListener('abort', abort, { once: true });
     report();
-    try { worker.postMessage({ audio, language }, [audio.buffer]); }
+    try { worker.postMessage({ audio, language, engine }, [audio.buffer]); }
     catch (error) { finish(error); }
   });
 }

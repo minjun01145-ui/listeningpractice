@@ -3,143 +3,139 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>영어 듣기 교사용 관리</title>
+  <title>듣기 관리</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=20261010-1" />
+  <link rel="stylesheet" href="./styles.css?v=20261112-1" />
 </head>
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="brand-badge">T</span> 교사용 관리</div>
-      <a class="btn ghost small" href="./index.html">학생 화면 열기</a>
+      <span class="wordmark">영어 듣기·읽기 <small>관리</small></span>
+      <a class="btn ghost small" href="./index.html">학생 화면</a>
     </header>
 
-    <div class="notice">이 버전은 요청대로 별도 관리자 인증을 넣지 않았습니다. Firebase Hosting 주소를 외부에 공개하지 않는 용도로 사용하세요.</div>
-
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="students">학생 관리</button>
-      <button class="tab-btn" data-tab="rounds">회차·대본·음원</button>
-      <button class="tab-btn" data-tab="progress">진도·녹음 확인</button>
+      <button class="tab-btn active" data-tab="students">학생</button>
+      <button class="tab-btn" data-tab="rounds">회차</button>
+      <button class="tab-btn" data-tab="progress">진도</button>
     </nav>
 
     <section id="tab-students" class="tab-panel">
       <div class="grid-2">
         <div class="card">
-          <h2>엑셀에서 한꺼번에 붙여넣기</h2>
-          <p class="help">엑셀의 학번/이름 두 열을 그대로 복사해 붙여넣으세요. 탭, 쉼표, 공백 형식을 인식합니다.</p>
-          <textarea id="bulkStudents" class="input" placeholder="10101\t김민수\n10102\t이서연"></textarea>
-          <button id="bulkAddBtn" class="btn primary">학생 일괄 등록</button>
-          <div id="bulkResult" class="help"></div>
+          <h2>여러 명 등록</h2>
+          <p class="help">엑셀에서 학번·이름 두 열을 복사해 붙여 넣으세요.</p>
+          <textarea id="bulkStudents" class="input" placeholder="10101	김민수&#10;10102	이서연"></textarea>
+          <div class="row" style="margin-top:10px"><button id="bulkAddBtn" class="btn primary">등록</button><span id="bulkResult" class="help"></span></div>
         </div>
         <div class="card">
-          <h2>학생 한 명 등록</h2>
-          <div class="field"><label>학번</label><input id="singleNo" /></div>
-          <div class="field"><label>이름</label><input id="singleName" /></div>
+          <h2>한 명 등록</h2>
+          <div class="field"><label for="singleNo">학번</label><input id="singleNo" /></div>
+          <div class="field"><label for="singleName">이름</label><input id="singleName" /></div>
           <button id="singleAddBtn" class="btn primary">등록</button>
         </div>
       </div>
       <div class="card">
         <div class="section-title"><h2>등록 학생</h2><button id="refreshStudents" class="btn ghost small">새로고침</button></div>
-        <div class="table-wrap"><table><thead><tr><th>학번</th><th>이름</th><th>관리</th></tr></thead><tbody id="studentTableBody"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>학번</th><th>이름</th><th></th></tr></thead><tbody id="studentTableBody"></tbody></table></div>
       </div>
     </section>
 
     <section id="tab-rounds" class="tab-panel hidden">
-      <details class="card" id="timingSettings">
-        <summary><b>AI 연결(Ollama Cloud)·자동 타이밍 설정</b></summary>
-        <div class="grid-2"><div class="field"><label for="ollamaApiKey">Ollama Cloud API 키</label><input id="ollamaApiKey" type="password" autocomplete="off" placeholder="API 키 입력" /></div><div class="field"><label for="ollamaModel">모델</label><input id="ollamaModel" value="deepseek-v4.1-flash" maxlength="100" /></div></div>
-        <div class="row wrap"><button id="ollamaSaveBtn" class="btn primary small">저장</button><button id="ollamaConnectBtn" class="btn small">연결 확인</button><button id="ollamaForgetBtn" class="btn ghost small">키 삭제</button><span id="ollamaStatus" class="help" role="status" aria-live="polite"></span></div>
-        <p class="help">‘저장’을 누르면 이 컴퓨터의 이 브라우저에만 보관되어 다음에 들어와도 자동으로 입력됩니다(Firestore·서버에는 저장하지 않음). 여러 사람이 쓰는 컴퓨터에서는 저장하지 마세요. 키가 있으면 기출 대본의 한글 해석을 이 모델로 번역합니다.</p>
-        <h3>자동 타이밍</h3>
-        <p class="help">이 컴퓨터에서 Whisper 음성인식으로 영어 대화를 받아써 대본과 맞춘 뒤, 각 문항의 “N번” 안내 음성 위치를 찾습니다. 처음 한 번 음성인식 모델(약 136MB)을 내려받고, 20분 분량 음원은 보통 5~10분 걸립니다. 분석 중 다른 탭으로 이동해도 되며, 멈추거나 중지해도 다시 누르면 완료된 구간부터 이어갑니다. 결과는 확인 후 저장할 때만 반영됩니다.</p>
-        <label class="help"><input id="timingIncludeInstructions" type="checkbox" checked /> “N번” 안내 음성부터 문항 시작으로 잡기 (해제하면 영어 대화 시작 시간)</label>
-      </details>
+      <div class="card">
+        <div class="section-title"><h2>등록된 회차</h2><button id="refreshRounds" class="btn ghost small">새로고침</button></div>
+        <div id="roundList"></div>
+      </div>
+
       <div class="card" id="pastExamCard">
-        <h2>기출 자동 불러오기</h2>
-        <p class="help">중학교 영어듣기평가 또는 고1 모의고사의 공식 대본과 전체 음원을 준비합니다. 자동 타이밍도 미리보기에서 확인·수정한 뒤 저장할 수 있습니다.</p>
+        <h2>기출 불러오기</h2>
+        <p class="help">EBS 공식 대본과 전체 음원을 가져옵니다. 확인 후 회차를 만들어야 저장됩니다.</p>
         <div class="row wrap import-selectors">
           <div class="field"><label for="importYear">연도</label><input id="importYear" type="number" min="2017" step="1" value="2025" /></div>
           <div class="field"><label for="importGrade">학년</label><select id="importGrade"><option>중1</option><option>중2</option><option>중3</option><option>고1</option></select></div>
           <div class="field" id="importSessionField"><label for="importSession">회차</label><select id="importSession"><option value="1">1회</option><option value="2">2회</option></select></div>
-          <div class="field hidden" id="importMonthField"><label for="importMonth">모의고사 시행 월</label><select id="importMonth"><option value="3">3월</option><option value="4">4월</option><option value="6">6월</option><option value="8">8월</option><option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12">12월</option></select></div>
-          <button id="importExamBtn" class="btn primary">기출 자동 불러오기</button>
+          <div class="field hidden" id="importMonthField"><label for="importMonth">시행 월</label><select id="importMonth"><option value="3">3월</option><option value="4">4월</option><option value="6">6월</option><option value="8">8월</option><option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12">12월</option></select></div>
+          <button id="importExamBtn" class="btn primary">불러오기</button>
         </div>
         <p id="importStatus" class="help" role="status" aria-live="polite"></p>
         <ul id="importWarnings" class="import-warnings" aria-live="polite"></ul>
         <div id="importPreview" class="hidden">
           <div id="importSources" class="help"></div>
-          <button id="importCancelTiming" class="btn ghost hidden">분석 중지</button>
+          <button id="importCancelTiming" class="btn hidden">분석 중지</button>
           <fieldset id="importEditor" class="import-editor">
             <div class="field"><label for="importTitle">회차 이름</label><input id="importTitle" maxlength="100" /></div>
-            <div class="field"><label for="importScript">문항별 영어·한국어 대본 수정</label><textarea id="importScript" class="round-script-textarea" spellcheck="false"></textarea><div class="help">번호는 한 줄에, 각 문장은 영어 → Tab → 한국어 순서입니다. 번역 실패 시 영어만 입력해도 보존합니다.</div></div>
-            <div class="row wrap"><button id="importPreviewBtn" class="btn">수정 내용 미리보기</button><span id="importSummary" class="help"></span></div>
+            <div class="field"><label for="importScript">대본 (번호 줄, 영어 Tab 한국어)</label><textarea id="importScript" class="round-script-textarea" spellcheck="false"></textarea></div>
+            <div class="row wrap"><button id="importPreviewBtn" class="btn small">미리보기 갱신</button><span id="importSummary" class="help"></span></div>
             <div id="importQuestions" class="preview-list"></div>
-            <details><summary>가져온 원본 대본 보기</summary><pre id="importRawText" class="import-raw"></pre></details>
-            <div class="field"><label for="importAudioFile">전체 음원 (직접 선택하거나 교체 가능)</label><input id="importAudioFile" type="file" accept="audio/*" /><audio id="importAudio" class="audio-mini hidden" controls preload="metadata"></audio></div>
-            <div class="row wrap"><button id="importRetryAudio" class="btn small">전체 음원 다시 가져오기</button><button id="importRetryTranslation" class="btn small">빈 해석 번역 다시 시도</button><button id="importAiRetranslate" class="btn small">AI로 전체 해석 다시 번역</button></div>
+            <details><summary class="help">원본 대본</summary><pre id="importRawText" class="import-raw"></pre></details>
+            <div class="field" style="margin-top:14px"><label for="importAudioFile">전체 음원</label><input id="importAudioFile" type="file" accept="audio/*" /><audio id="importAudio" class="audio-mini hidden" controls preload="metadata"></audio></div>
+            <div class="row wrap"><button id="importRetryAudio" class="btn small">음원 다시 가져오기</button><button id="importRetryTranslation" class="btn small">빈 해석 다시 번역</button><button id="importAiRetranslate" class="btn small">전체 AI 재번역</button></div>
             <p id="importTranslationStatus" class="help" role="status" aria-live="polite"></p>
-            <div class="timing-editor"><h3>문항 시작 시간</h3><button id="importAnalyzeTiming" class="btn">음원 분석·자동 타이밍</button><p id="importTimingStatus" class="help" role="status" aria-live="polite"></p><div id="importTimingResult"></div><textarea id="importTimings" class="input" placeholder="1번 00:56&#10;2번 01:41"></textarea><p class="help">제안 시간을 눌러 음원을 확인하세요. 시간은 직접 수정할 수 있으며 회차 생성 버튼을 눌러야 저장됩니다.</p></div>
-            <p class="help">자동 번역과 문항 구분은 원본과 비교해 확인하세요. 새 회차는 학생에게 숨김으로 저장되며, 확인 후 등록된 회차에서 ‘표시’를 누르세요.</p>
-            <div class="row wrap"><button id="importSaveBtn" class="btn primary">확인한 내용으로 회차 생성</button><button id="importClearBtn" class="btn ghost">미리보기 비우기</button></div>
+            <div class="timing-editor"><h3>문항 시작 시간</h3><button id="importAnalyzeTiming" class="btn">자동 타이밍</button><p id="importTimingStatus" class="help" role="status" aria-live="polite"></p><div id="importTimingResult"></div><textarea id="importTimings" class="input" placeholder="1번 00:56&#10;2번 01:41"></textarea><div id="importTimingReview" class="timing-review"></div></div>
+            <div class="row wrap" style="margin-top:16px"><button id="importSaveBtn" class="btn primary">회차 만들기</button><button id="importClearBtn" class="btn ghost">비우기</button><span class="help">학생에게는 숨김으로 저장됩니다.</span></div>
           </fieldset>
         </div>
       </div>
+
       <div class="card" id="bulkImportCard">
-        <h2>기출 전체 불러오기</h2>
-        <p class="help">연도와 학년·회차를 체크하면 시험마다 대본 → 한글 해석 → 전체 음원 → 자동 타이밍 → 회차 저장까지 자동으로 진행합니다. 한 시험에 약 5~7분 걸리므로 컴퓨터를 켜 둔 채 진행하세요(다른 탭은 사용해도 됩니다). 중지하거나 창을 닫아도 이미 끝난 시험은 저장되어 있고, 다시 시작하면 등록된 회차는 건너뛰고 남은 시험부터 진행합니다. 저장된 회차는 학생에게 숨김 상태입니다.</p>
+        <h2>기출 한꺼번에 불러오기</h2>
+        <p class="help">체크한 시험을 차례로 가져와 저장합니다. 이미 있는 회차는 빠진 음원과 문항 시간만 채웁니다. 시험당 5~7분.</p>
         <div class="row wrap import-selectors">
           <div class="field"><label for="bulkYear">연도</label><input id="bulkYear" type="number" min="2017" step="1" value="2025" /></div>
           <button id="bulkSelectAll" class="btn ghost small" type="button">전체 선택</button><button id="bulkSelectNone" class="btn ghost small" type="button">전체 해제</button>
         </div>
         <div id="bulkChoices" class="bulk-choices"></div>
-        <p class="help">고1은 모의고사 시행 월입니다. 해당 연도에 자료가 없는 월은 ‘건너뜀’으로 표시됩니다.</p>
-        <label class="help"><input id="bulkSkipExisting" type="checkbox" checked /> 같은 이름으로 이미 등록된 회차는 건너뛰기</label>
-        <div class="row wrap"><button id="bulkStartBtn" class="btn primary">체크한 기출 모두 불러오기</button><button id="bulkStopBtn" class="btn ghost hidden" type="button">중지</button></div>
+        <div class="row wrap"><button id="bulkStartBtn" class="btn primary">시작</button><button id="bulkStopBtn" class="btn hidden" type="button">중지</button></div>
         <div class="bulk-progress"><progress id="bulkProgress" max="100" value="0"></progress><b id="bulkPercent">0.0%</b></div>
         <p id="bulkStatus" class="help" role="status" aria-live="polite"></p>
         <p id="bulkStep" class="help"></p>
         <p id="bulkSummary"></p>
         <div id="bulkResults"></div>
       </div>
-      <div class="card">
-        <h2>새 회차 만들기</h2>
-        <div class="field"><label>회차 이름</label><input id="roundTitle" placeholder="예: 2026 영어듣기 2회" /></div>
-        <div class="field"><label>학년</label><select id="roundGrade"><option value="">학년을 선택하세요</option><option value="중1">중1</option><option value="중2">중2</option><option value="중3">중3</option><option value="고1">고1</option></select></div>
-        <label class="option-card" for="isExamPrep">
-          <input id="isExamPrep" type="checkbox" />
-          <span><b>시험대비 세트</b><small>제목과 내용 3덩어리를 한 세트로 저장합니다. 1→2→3→1→2→3 순서의 6개 항목이 모두 열리며 각 항목을 5회 녹음합니다.</small></span>
-        </label>
-        <div id="regularScriptField" class="field">
-          <label>영어·한글 대본 붙여넣기</label>
-          <textarea id="scriptInput" style="min-height:260px" placeholder="1번\nHello.\t안녕하세요.\nHow are you?\t어떻게 지내세요?\n\n2번\nThank you.\t고맙습니다."></textarea>
-          <div class="help">번호는 <b>1번</b>처럼 한 줄에 입력하고, 각 문장은 <b>영어 → Tab 키 → 한글</b> 순서로 입력하세요. 1. / 1) / [1] 번호 형식도 인식합니다.</div>
-        </div>
-        <div id="examPrepFields" class="hidden">
-          <p class="help">내용을 자유롭게 붙여넣으세요. 한글 해석도 표시하려면 <b>영어 → Tab 키 → 한글</b> 형식을 사용하면 됩니다. 문제 번호는 있어도 되고 없어도 됩니다.</p>
-          <div class="exam-prep-grid">
-            <div class="exam-prep-editor"><div class="field"><label>1번 덩어리 제목</label><input id="prepTitle1" placeholder="예: 4과듣기" /></div><div class="field"><label>1번 덩어리 내용</label><textarea id="prepScript1" placeholder="Listen carefully.\t잘 들어 보세요."></textarea></div></div>
-            <div class="exam-prep-editor"><div class="field"><label>2번 덩어리 제목</label><input id="prepTitle2" placeholder="예: 4과문법" /></div><div class="field"><label>2번 덩어리 내용</label><textarea id="prepScript2" placeholder="I have finished it.\t나는 그것을 끝냈다."></textarea></div></div>
-            <div class="exam-prep-editor"><div class="field"><label>3번 덩어리 제목</label><input id="prepTitle3" placeholder="예: 4과본문" /></div><div class="field"><label>3번 덩어리 내용</label><textarea id="prepScript3" placeholder="본문의 영어와 한글을 Tab으로 구분해 입력"></textarea></div></div>
-          </div>
-        </div>
-        <div class="row wrap"><button id="parseScriptBtn" class="btn">자동 분할 미리보기</button><button id="saveRoundBtn" class="btn primary">회차 저장</button><span id="parseSummary" class="help"></span></div>
-        <div id="scriptPreview" class="preview-list hidden"></div>
-      </div>
 
       <div class="card">
-        <div class="section-title"><h2>등록된 회차 / 음원</h2><button id="refreshRounds" class="btn ghost small">새로고침</button></div>
-        <p class="help">권장: 1–4, 5–8처럼 묶음별 음원을 직접 올리세요. 또는 전체 음원 하나를 올리고 각 묶음의 시작/끝 초를 입력할 수 있습니다.</p>
-        <div id="roundList"></div>
+        <h2>새 회차</h2>
+        <div class="grid-2">
+          <div class="field"><label for="roundTitle">이름</label><input id="roundTitle" placeholder="2026 영어듣기 2회" /></div>
+          <div class="field"><label for="roundGrade">학년</label><select id="roundGrade"><option value="">선택</option><option value="중1">중1</option><option value="중2">중2</option><option value="중3">중3</option><option value="고1">고1</option></select></div>
+        </div>
+        <label class="option-card" for="isExamPrep">
+          <input id="isExamPrep" type="checkbox" />
+          <span><b>시험대비 세트</b><small>3덩어리를 1→2→3→1→2→3 순서로, 항목마다 녹음 5회</small></span>
+        </label>
+        <div id="regularScriptField" class="field">
+          <label for="scriptInput">대본 (번호 줄, 영어 Tab 한국어)</label>
+          <textarea id="scriptInput" style="min-height:240px" placeholder="1번&#10;Hello.	안녕하세요.&#10;&#10;2번&#10;Thank you.	고맙습니다."></textarea>
+        </div>
+        <div id="examPrepFields" class="hidden">
+          <div class="exam-prep-grid">
+            <div class="exam-prep-editor"><div class="field"><label for="prepTitle1">1 제목</label><input id="prepTitle1" placeholder="4과 듣기" /></div><div class="field"><label for="prepScript1">1 내용</label><textarea id="prepScript1"></textarea></div></div>
+            <div class="exam-prep-editor"><div class="field"><label for="prepTitle2">2 제목</label><input id="prepTitle2" placeholder="4과 문법" /></div><div class="field"><label for="prepScript2">2 내용</label><textarea id="prepScript2"></textarea></div></div>
+            <div class="exam-prep-editor"><div class="field"><label for="prepTitle3">3 제목</label><input id="prepTitle3" placeholder="4과 본문" /></div><div class="field"><label for="prepScript3">3 내용</label><textarea id="prepScript3"></textarea></div></div>
+          </div>
+        </div>
+        <div class="row wrap"><button id="parseScriptBtn" class="btn">미리보기</button><button id="saveRoundBtn" class="btn primary">저장</button><span id="parseSummary" class="help"></span></div>
+        <div id="scriptPreview" class="preview-list hidden" style="margin-top:12px"></div>
       </div>
+
+      <details class="card settings-card" id="timingSettings">
+        <summary>번역·자동 타이밍 설정</summary>
+        <div class="grid-2"><div class="field"><label for="ollamaApiKey">Ollama Cloud API 키</label><input id="ollamaApiKey" type="password" autocomplete="off" /></div><div class="field"><label for="ollamaModel">번역 모델</label><input id="ollamaModel" value="deepseek-v4.1-flash" maxlength="100" /></div></div>
+        <div class="row wrap"><button id="ollamaSaveBtn" class="btn primary small">저장</button><button id="ollamaConnectBtn" class="btn small">연결 확인</button><button id="ollamaForgetBtn" class="btn ghost small">키 삭제</button><span id="ollamaStatus" class="help" role="status" aria-live="polite"></span></div>
+        <p class="help">키는 이 브라우저에만 저장됩니다. 키가 없으면 Google 번역을 씁니다.</p>
+        <h3>자동 타이밍</h3>
+        <p class="help">Whisper large-v3-turbo가 이 컴퓨터의 GPU에서 돌아갑니다. 처음 한 번 약 1.5GB를 내려받습니다. 최신 Chrome·Edge 필요.</p>
+        <label class="check"><input id="timingIncludeInstructions" type="checkbox" checked /> “N번” 안내부터 시작으로 잡기</label>
+      </details>
     </section>
 
     <section id="tab-progress" class="tab-panel hidden">
       <div class="card">
-        <div class="section-title"><h2 id="progressViewTitle">학생별 현재 진도</h2><button id="refreshProgress" class="btn primary small">진도 새로고침</button></div>
+        <div class="section-title"><h2 id="progressViewTitle">학생별 진도</h2><button id="refreshProgress" class="btn small">새로고침</button></div>
         <div class="progress-toolbar">
-          <div class="row wrap"><button id="showAllProgress" class="btn primary small">전체 학생 보기</button><button id="showManagedProgress" class="btn ghost small">관리그룹 보기</button><span id="managementGroupCount" class="status-pill">0명 관리 중</span></div>
-          <div id="managementEditControls" class="row wrap"><label class="help"><input id="selectAllStudents" type="checkbox"> 전체 선택</label><button id="saveManagementGroup" class="btn success small">체크한 학생으로 관리그룹 저장</button></div>
-          <div id="managementWeekControls" class="row wrap hidden"><button id="previousWeek" class="btn ghost small">← 이전 주</button><label class="help">주차 선택 <input id="managementWeek" type="date"></label><button id="nextWeek" class="btn ghost small">다음 주 →</button><b id="managementWeekLabel"></b><span class="weekly-legend"><span class="weekly-status complete">○ 완료</span><span class="weekly-status partial">△ 미완료</span><span class="weekly-status none">× 시도 없음</span></span></div>
+          <div class="row wrap"><div class="view-switch"><button id="showAllProgress" class="btn primary small">학생별</button><button id="showRoundProgress" class="btn ghost small">회차별</button><button id="showManagedProgress" class="btn ghost small">관리그룹</button></div><span id="managementGroupCount" class="status-pill">0명 관리 중</span></div>
+          <div id="managementEditControls" class="row wrap"><label class="check"><input id="selectAllStudents" type="checkbox"> 전체 선택</label><button id="saveManagementGroup" class="btn small">체크한 학생을 관리그룹으로</button></div>
+          <div id="managementWeekControls" class="row wrap hidden"><button id="previousWeek" class="btn ghost small">이전 주</button><input id="managementWeek" type="date" aria-label="주 선택"><button id="nextWeek" class="btn ghost small">다음 주</button><b id="managementWeekLabel"></b><span class="weekly-legend"><span><span class="weekly-status complete">○</span> 완료</span><span><span class="weekly-status partial">△</span> 일부</span><span><span class="weekly-status none">×</span> 없음</span></span></div>
         </div>
         <div class="table-wrap"><table><thead id="progressTableHead"></thead><tbody id="progressTableBody"></tbody></table></div>
       </div>
@@ -148,11 +144,11 @@
 
   <div id="detailModal" class="modal-backdrop hidden">
     <div class="modal">
-      <div class="section-title"><h2 id="detailTitle">학생 상세</h2><button id="closeModal" class="btn ghost">닫기</button></div>
+      <div class="section-title"><h2 id="detailTitle">학생 상세</h2><button id="closeModal" class="btn ghost small">닫기</button></div>
       <div id="detailBody"></div>
     </div>
   </div>
 
-  <script type="module" src="./teacher.js?v=20261010-2"></script>
+  <script type="module" src="./teacher.js?v=20261112-1"></script>
 </body>
 </html>

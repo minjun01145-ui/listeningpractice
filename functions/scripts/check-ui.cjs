@@ -11,7 +11,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
   const exam = await prepareExam({ year: 2025, grade: '중1', session: 1 });
   const preview = publicPreview(exam), audio = await downloadExamAudio(exam);
   const root = resolve(__dirname, '../..');
-  const files = new Set(['teacher.html', 'teacher.js', 'index.html', 'student.js', 'styles.css', 'favicon.svg', 'auto-import.js', 'bulk-import.js', 'round-script.js', 'question-groups.js', 'audio-timing.js', 'timing-match.js', 'speech-worker.js', 'speech-session.js', 'speech-download.js']);
+  const files = new Set(['teacher.html', 'teacher.js', 'index.html', 'student.js', 'styles.css', 'favicon.svg', 'auto-import.js', 'bulk-import.js', 'round-script.js', 'question-groups.js', 'audio-timing.js', 'timing-match.js', 'timing-review.js', 'speech-worker.js', 'speech-session.js', 'speech-download.js']);
   const server = createServer(async (req, res) => {
     const file = new URL(req.url, 'http://localhost').pathname.slice(1);
     if (!files.has(file)) { res.writeHead(404).end(); return; }
@@ -106,7 +106,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
       return route.fulfill({ status: 206, contentType: 'audio/mpeg', headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${audio.length}` }, body: audio.subarray(start, end + 1) });
     });
     await page.goto(`${origin}/teacher.html`);
-    await page.getByRole('button', { name: '회차·대본·음원', exact: true }).click();
+    await page.locator('.tab-btn[data-tab="rounds"]').click();
     assert.equal(await page.locator('#timingSettings').evaluate(details => details.open), true, 'Settings open while no key is saved');
     await page.locator('#ollamaApiKey').fill('isolated-ui-test-key');
     await page.locator('#importExamBtn').click();
@@ -149,8 +149,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
     assert.equal(await page.locator('#ollamaApiKey').inputValue(), '');
     assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('isolated-ui-test-key')), false);
     await page.locator('#importAnalyzeTiming').click();
-    await page.locator('#importTimingResult [data-seek-time]').first().waitFor({ timeout: 60000 });
-    assert.equal(await page.locator('#importTimingResult [data-seek-time]').count(), 20);
+    await page.locator('#importTimingReview [data-review-play]').first().waitFor({ timeout: 60000 });
+    assert.equal(await page.locator('#importTimingReview [data-review-play]').count(), 20);
     assert.equal((await page.locator('#importTimings').inputValue()).split('\n').length, 20);
     assert.deepEqual(await page.evaluate(() => [Object.keys(window.__testFirebase.docs).length, window.__testFirebase.uploads.length]), [0, 0]);
     const edited = (await page.locator('#importScript').inputValue()).replace('[검증용 해석]', '교사가 수정한 해석');
@@ -178,6 +178,15 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
     await page.locator('[data-question-timings]').fill('1번 01:41\n2번 02:28');
     await page.locator('[data-save-question-timings]').click();
     assert.deepEqual(await page.evaluate(() => Object.values(window.__testFirebase.docs)[0].questionTimings), [{ number: 1, start: 101 }, { number: 2, start: 148 }]);
+    // Per-question check: plays one question up to the next start, ±1 s rewrites the text.
+    await page.locator('[data-question-timings]').fill('1번 01:41\n2번 01:43');
+    await page.locator('[data-review-play="1"]').click();
+    await page.waitForFunction(() => { const audio = document.querySelector('[data-timing-audio]'); return !audio.paused && audio.currentTime > 101; }, null, { timeout: 15000 });
+    await page.waitForFunction(() => { const audio = document.querySelector('[data-timing-audio]'); return audio.paused && audio.currentTime > 102.5; }, null, { timeout: 15000 });
+    assert.ok(await page.locator('[data-timing-audio]').evaluate(audio => audio.currentTime < 103.6), 'Question playback stops at the next question start');
+    await page.locator('[data-review-nudge="2|1"]').click();
+    assert.match(await page.locator('[data-question-timings]').inputValue(), /2번\t01:44/);
+    await page.locator('[data-review-stop]').click();
     await page.evaluate(() => { window.__speechCalls = 0; });
     allowAudioCors = false;
     await page.locator('[data-analyze-timings]').click();
@@ -186,8 +195,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
     assert.deepEqual(await page.evaluate(() => Object.values(window.__testFirebase.docs)[0].questionTimings), [{ number: 1, start: 101 }, { number: 2, start: 148 }]);
     allowAudioCors = true;
     await page.locator('[data-analyze-timings]').click();
-    await page.locator('[data-timing-result] [data-seek-time]').first().waitFor({ timeout: 60000 });
-    assert.equal(await page.locator('[data-timing-result] [data-seek-time]').count(), 20);
+    await page.waitForFunction(() => document.querySelectorAll('[data-timing-review] [data-review-play]').length === 20, null, { timeout: 60000 });
     assert.ok(audioRequests.some(req => req.origin === origin && /no-cache/.test(req.cache || '') && !req.range), 'Analysis must fetch fresh bytes with the page Origin after media playback');
     assert.deepEqual(await page.evaluate(() => Object.values(window.__testFirebase.docs)[0].questionTimings), [{ number: 1, start: 101 }, { number: 2, start: 148 }]);
     // Missing translation/audio still allows edited English to reach a preview.
@@ -234,7 +242,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
     failPartial = false;
     await page.addInitScript(() => { window.__testFirebase = { docs: {}, progress: {}, activityLogs: {}, uploads: [], attempts: [], nextId: 100, failUpload: false, failWrite: false }; });
     await page.goto(`${origin}/teacher.html`);
-    await page.getByRole('button', { name: '회차·대본·음원', exact: true }).click();
+    await page.locator('.tab-btn[data-tab="rounds"]').click();
     await page.locator('#ollamaApiKey').fill('isolated-ui-test-key');
     await page.locator('#bulkSelectNone').click();
     const choose = async labels => { for (const label of labels) await page.locator('#bulkChoices label').filter({ hasText: label }).first().locator('input').check(); };
@@ -251,6 +259,41 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
     await page.locator('#bulkSummary').filter({ hasText: '건너뜀 3' }).waitFor({ timeout: 60000 });
     assert.equal(await page.evaluate(() => Object.keys(window.__testFirebase.docs).length), 2, 'Saved rounds are skipped on a second run');
     assert.match(await page.locator('#bulkSummary').textContent(), /건너뜀 3/);
+    // A saved round is filled in, never imported again: 제1회 lacks timings, 제2회 audio and most timings.
+    const keptTimings = await page.evaluate(() => {
+      const docs = Object.values(window.__testFirebase.docs), first = docs.find(round => round.title.endsWith('제1회')), second = docs.find(round => round.title.endsWith('제2회'));
+      first.questionTimings = []; second.wholeAudioUrl = ''; second.wholeAudioPath = ''; second.questionTimings = second.questionTimings.slice(0, 5);
+      second.questions[0].rows[0].korean = '교사가 고친 해석';
+      return second.questionTimings;
+    });
+    const uploadsBefore = await page.evaluate(() => window.__testFirebase.uploads.length);
+    await page.locator('#refreshRounds').click();
+    await page.locator('#bulkSelectNone').click(); await row('중1', '1회').check(); await row('중1', '2회').check();
+    await page.locator('#bulkStartBtn').click();
+    await page.locator('#bulkStatus').filter({ hasText: '전체 작업 완료' }).waitFor({ timeout: 120000 });
+    bulk = await page.evaluate(() => Object.values(window.__testFirebase.docs));
+    assert.equal(bulk.length, 2, 'Saved rounds are filled in, not duplicated');
+    assert.ok(bulk.every(round => round.questionTimings.length === 20 && round.wholeAudioPath), JSON.stringify(bulk.map(round => [round.title, round.questionTimings.length, round.wholeAudioPath])));
+    const second = bulk.find(round => round.title.endsWith('제2회'));
+    assert.deepEqual(second.questionTimings.slice(0, 5), keptTimings.map(({ number, start }) => ({ number, start })), 'Saved starts are kept');
+    assert.equal(second.questions[0].rows[0].korean, '교사가 고친 해석', 'Saved script is not replaced');
+    assert.equal(await page.evaluate(() => window.__testFirebase.uploads.length), uploadsBefore + 1, 'Only the missing audio is uploaded');
+    assert.match(await page.locator('#bulkResults').textContent(), /빠진 음원·문항 시간만/);
+    // Per-round progress: started/completed students and the average share of required steps.
+    const firstId = await page.evaluate(() => Object.entries(window.__testFirebase.docs).find(([, round]) => round.title.endsWith('제1회'))[0]);
+    await page.evaluate(roundId => {
+      const t = window.__testFirebase;
+      t.students = { 10101: { name: '검증 학생' }, 10102: { name: '두번째 학생' } };
+      t.progress = { a: { studentNo: '10101', name: '검증 학생', roundId, groupIndex: 0, listenCount: 3, recordCount: 3 }, b: { studentNo: '10101', name: '검증 학생', roundId, groupIndex: 1, listenCount: 1, recordCount: 0 } };
+    }, firstId);
+    await page.locator('.tab-btn[data-tab="progress"]').click();
+    await page.locator('#showRoundProgress').click();
+    const roundRow = page.locator('#progressTableBody tr').filter({ hasText: '제1회' });
+    await roundRow.waitFor();
+    assert.match(await roundRow.textContent(), /1명 \/ 2.*0명.*23%/);
+    await roundRow.locator('[data-round-progress]').click();
+    assert.match(await page.locator('.round-progress-detail').textContent(), /10101 검증 학생.*23%.*완료.*듣기 1\/3 · 녹음 0\/3.*시작 전/);
+    await page.locator('.tab-btn[data-tab="rounds"]').click();
     await page.locator('#bulkSelectNone').click(); await row('중2', '1회').check();
     page.removeAllListeners('dialog'); page.on('dialog', dialog => dialog.accept());
     await page.locator('#bulkStartBtn').click();
@@ -260,6 +303,6 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright')
     assert.equal(await page.evaluate(() => Object.keys(window.__testFirebase.docs).length), 2, 'A stopped exam is not saved');
     assert.match(await page.locator('#bulkResults').textContent(), /중지/);
     assert.deepEqual(errors, []);
-    console.log(`Browser import passed: real 20-question PDF, ${duration.toFixed(1)}s MP3, mocked speech with real timing alignment, saved/forgotten API key, no writes before confirmation, upload/write retries without duplicates, saved/manual timings, bulk import with skip/stop, partial failures, mobile layout and student MP3 playback.`);
+    console.log(`Browser import passed: real 20-question PDF, ${duration.toFixed(1)}s MP3, mocked speech with real timing alignment, saved/forgotten API key, no writes before confirmation, upload/write retries without duplicates, saved/manual timings, per-question playback and ±1 s edits, bulk import with skip/fill-in/stop, per-round student progress, partial failures, mobile layout and student MP3 playback.`);
   } finally { await browser.close(); await Promise.all([new Promise(resolve => server.close(resolve)), new Promise(resolve => audioServer.close(resolve))]); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

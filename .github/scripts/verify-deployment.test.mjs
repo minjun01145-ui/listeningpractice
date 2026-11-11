@@ -20,7 +20,8 @@ async function fixture(t, failure = '') {
     }
     if (path === '/audio-timing.js') return res.end('export function analyzeAudioTiming(){}');
     if (path === '/timing-match.js') return failure === 'missing-matcher' ? res.writeHead(404).end() : res.end('export function alignQuestions(){}');
-    if (path === '/speech-worker.js') return res.end(failure === 'old-worker' ? 'old worker' : "const MODEL = 'onnx-community/whisper-base';");
+    if (path === '/timing-review.js') return failure === 'missing-review' ? res.writeHead(404).end() : res.end('export function mountTimingReview(){}');
+    if (path === '/speech-worker.js') return res.end(failure === 'old-worker' ? "const MODEL = 'onnx-community/whisper-base';" : "{ model: 'onnx-community/whisper-large-v3-turbo', device: 'webgpu' }");
     if (path === '/speech-session.js') return failure === 'missing-speech-session' ? res.writeHead(404).end() : res.end('export function runSpeechWorker(){}');
     if (path === '/speech-download.js') return failure === 'missing-speech-download' ? res.writeHead(404).end() : res.end('export function sizedModelResponse(){}');
     if (['/api/past-exam/ollama','/api/past-exam/translate-ai'].includes(path)) {
@@ -47,10 +48,10 @@ async function fixture(t, failure = '') {
 test('checks live UI, its modules and a no-write API request', async t => {
   const { origin, requests } = await fixture(t);
   await verifyDeployment(origin, 'release-check');
-  assert.deepEqual(requests, ['/teacher', '/teacher.js', '/auto-import.js', '/audio-timing.js', '/timing-match.js', '/speech-worker.js', '/speech-session.js', '/speech-download.js', '/api/past-exam/prepare', '/api/past-exam/ollama', '/api/past-exam/translate-ai']);
+  assert.deepEqual(requests, ['/teacher', '/teacher.js', '/auto-import.js', '/audio-timing.js', '/timing-match.js', '/timing-review.js', '/speech-worker.js', '/speech-session.js', '/speech-download.js', '/api/past-exam/prepare', '/api/past-exam/ollama', '/api/past-exam/translate-ai']);
 });
 
-for (const failure of ['old-html', 'old-js', 'missing-importer', 'missing-api', 'html-api', 'wrong-handler', 'old-worker', 'old-translate-api', 'missing-matcher', 'missing-speech-session', 'missing-speech-download']) {
+for (const failure of ['old-html', 'old-js', 'missing-importer', 'missing-api', 'html-api', 'wrong-handler', 'old-worker', 'old-translate-api', 'missing-matcher', 'missing-review', 'missing-speech-session', 'missing-speech-download']) {
   test(`rejects ${failure} instead of claiming deployment succeeded`, async t => {
     const { origin } = await fixture(t, failure);
     await assert.rejects(verifyDeployment(origin), { name: 'AssertionError' });

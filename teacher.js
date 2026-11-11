@@ -7,13 +7,14 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-storage.js";
 import { getQuestionGroupLabel, getQuestionGroupRanges } from "./question-groups.js?v=20260914-1";
 import { parseQuestions, buildGroups } from "./round-script.js?v=20261006-1";
-import { initPastExamImport } from "./auto-import.js?v=20261010-2";
-import { initBulkImport } from "./bulk-import.js?v=20261010-2";
-import { initTimingSettings, analyzeAudioTiming, showTimingResult, validateTimings } from "./audio-timing.js";
+import { initPastExamImport } from "./auto-import.js?v=20261111-1";
+import { initBulkImport } from "./bulk-import.js?v=20261111-1";
+import { initTimingSettings, analyzeAudioTiming, showTimingResult, validateTimings, fetchStoredAudio } from "./audio-timing.js";
+import { mountTimingReview } from "./timing-review.js";
 
 const $=id=>document.getElementById(id);
 const GRADES=["중1","중2","중3","고1"];
-const state={students:[],rounds:[],parsedQuestions:[],expandedRoundId:null,managementStudentNos:new Set(),progressView:"all",progressData:null};
+const state={students:[],rounds:[],parsedQuestions:[],expandedRoundId:null,managementStudentNos:new Set(),progressView:"all",progressData:null,expandedProgressRoundId:null};
 function escapeHtml(s=""){return String(s).replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c]));}
 function fmtSec(sec=0){sec=Math.max(0,Math.round(Number(sec)||0));return `${Math.floor(sec/60)}분 ${sec%60}초`;}
 function fmtDate(ts){if(!ts)return "-"; const d=ts.toDate?ts.toDate():new Date(ts);return d.toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});}
@@ -111,6 +112,19 @@ async function saveImportedRound({draft,title,questions,groups}){
   try{await loadRounds();}catch{ $("roundList").insertAdjacentHTML("afterbegin",'<div class="notice">회차는 저장되었습니다. 목록 새로고침을 눌러 다시 확인하세요.</div>'); }
   return {id:roundRef.id};
 }
+// Bulk import filling a saved round: adds the whole audio and/or question timings only.
+async function fillImportedRound(roundId,{audioBlob,questionTimings}){
+  const data={updatedAt:serverTimestamp()};
+  if(audioBlob){
+    const path=`teacher-audio/${roundId}/whole-import.mp3`,audioRef=ref(storage,path);
+    try{await uploadBytes(audioRef,audioBlob,{contentType:audioBlob.type||"audio/mpeg"});Object.assign(data,{wholeAudioUrl:await getDownloadURL(audioRef),wholeAudioPath:path});}
+    catch{throw new Error("전체 음원 Storage 업로드에 실패했습니다. 다시 시작하면 다시 시도합니다.");}
+  }
+  if(questionTimings)data.questionTimings=questionTimings;
+  try{await updateDoc(doc(db,"rounds",roundId),data);}
+  catch(error){throw new Error(error?.code==="permission-denied"?"Firestore 저장 권한이 없습니다. 기존 보안 규칙의 배포 상태를 확인하세요.":"Firestore 회차 수정에 실패했습니다. 다시 시작하면 다시 시도합니다.");}
+  try{await loadRounds();}catch{}
+}
 async function loadRounds(){const snap=await getDocs(collection(db,"rounds"));state.rounds=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));renderRounds();}
 const NO_ROUND_VALUE="none";
 // Imported titles carry the exam year ("2025년 중1 …"); manual rounds fall back to their creation year.
@@ -126,11 +140,10 @@ function roundTree(){
 }
 function roundBadges(round){
   const badges=[];
-  if(round.questions?.length)badges.push(`<span class="round-chip-badge">대본</span>`);
   if(isExamPrepRound(round))badges.push(`<span class="round-chip-badge warn">시험대비</span>`);
   else{
     if(round.wholeAudioUrl||(round.groups||[]).some(group=>group.audioUrl))badges.push(`<span class="round-chip-badge">음원</span>`);
-    if((round.questionTimings||[]).length||(round.groups||[]).some(group=>group.segmentStart!==""&&group.segmentStart!=null&&group.segmentEnd!==""&&group.segmentEnd!=null))badges.push(`<span class="round-chip-badge">음원시간</span>`);
+    if((round.questionTimings||[]).length||(round.groups||[]).some(group=>group.segmentStart!==""&&group.segmentStart!=null&&group.segmentEnd!==""&&group.segmentEnd!=null))badges.push(`<span class="round-chip-badge">시간</span>`);
   }
   if(round.visible===false)badges.push(`<span class="round-chip-badge muted">숨김</span>`);
   return badges.join("");
@@ -159,24 +172,25 @@ function renderRounds(){
   document.querySelectorAll("[data-question-timings]").forEach(el=>el.addEventListener("input",()=>{const count=parseQuestionTimings(el.value).length;document.querySelector(`[data-timing-summary="${CSS.escape(el.dataset.questionTimings)}"]`).textContent=count?`${count}개 문항 시간 인식`:"인식된 문항 시간이 없습니다.";}));
   document.querySelectorAll("[data-save-question-timings]").forEach(b=>b.addEventListener("click",()=>saveQuestionTimings(b.dataset.saveQuestionTimings)));
   document.querySelectorAll("[data-analyze-timings]").forEach(b=>b.addEventListener("click",()=>analyzeRoundTimings(b.dataset.analyzeTimings,b)));
+  document.querySelectorAll("[data-timing-review]").forEach(container=>{const id=container.dataset.timingReview,key=CSS.escape(id);mountTimingReview({container,textarea:document.querySelector(`[data-question-timings="${key}"]`),audio:document.querySelector(`[data-timing-audio="${key}"]`),questions:()=>state.rounds.find(r=>r.id===id)?.questions||[]});});
   document.querySelectorAll("[data-save-seg]").forEach(b=>b.addEventListener("click",()=>{const [rid,i]=b.dataset.saveSeg.split("|");saveSegment(rid,Number(i));}));
   document.querySelectorAll("[data-toggle-round]").forEach(b=>b.addEventListener("click",()=>toggleRound(b.dataset.toggleRound)));
   document.querySelectorAll("[data-delete-round]").forEach(b=>b.addEventListener("click",()=>deleteRound(b.dataset.deleteRound)));
 }
 function renderRoundCard(r){
-    const groupEditors=isExamPrepRound(r)?`<div class="notice">시험대비 세트: ${(r.groups||[]).map(group=>escapeHtml(group.label)).join(" → ")} 순서가 한 번 더 반복되어 6개 항목으로 표시되며, 모든 항목은 언제나 열려 있습니다.</div>`:(r.groups||buildGroups(r.questions||[])).map((g,i)=>`<div class="group-editor">
+    const groupEditors=isExamPrepRound(r)?`<p class="help">${(r.groups||[]).map(group=>escapeHtml(group.label)).join(" → ")} 순서를 두 번 반복해 6개 항목으로 보입니다.</p>`:`<details class="round-edit-section"><summary><b>묶음별 음원·구간</b> <span class="help">전체 음원 대신 쓸 때만</span></summary>${(r.groups||buildGroups(r.questions||[])).map((g,i)=>`<div class="group-editor">
       <b>${escapeHtml(g.label||groupLabel(r,i))}</b>
       <div class="grid-2" style="margin-top:8px">
-        <div><label class="help">이 묶음 전용 음원</label><input type="file" accept="audio/*" data-group-audio="${r.id}|${i}">${g.audioUrl?`<audio class="audio-mini" controls src="${escapeHtml(g.audioUrl)}"></audio>`:""}</div>
-        <div><label class="help">전체 음원을 쓸 때 구간(초)</label><div class="row"><input class="input" type="number" step="0.1" min="0" placeholder="시작" value="${escapeHtml(g.segmentStart??"")}" data-seg-start="${r.id}|${i}"><input class="input" type="number" step="0.1" min="0" placeholder="끝" value="${escapeHtml(g.segmentEnd??"")}" data-seg-end="${r.id}|${i}"><button class="btn small" data-save-seg="${r.id}|${i}">저장</button></div></div>
-      </div></div>`).join("");
+        <div><label class="help">묶음 음원</label><input type="file" accept="audio/*" data-group-audio="${r.id}|${i}">${g.audioUrl?`<audio class="audio-mini" controls src="${escapeHtml(g.audioUrl)}"></audio>`:""}</div>
+        <div><label class="help">전체 음원 구간(초)</label><div class="row"><input class="input" type="number" step="0.1" min="0" placeholder="시작" value="${escapeHtml(g.segmentStart??"")}" data-seg-start="${r.id}|${i}"><input class="input" type="number" step="0.1" min="0" placeholder="끝" value="${escapeHtml(g.segmentEnd??"")}" data-seg-end="${r.id}|${i}"><button class="btn small" data-save-seg="${r.id}|${i}">저장</button></div></div>
+      </div></div>`).join("")}</details>`;
     const timingText=timingsToText(r.questionTimings||[]);
-    const typeLabel=isExamPrepRound(r)?`<span class="status-pill warn">시험대비</span> · 3덩어리×2회(총 6개 항목) · 항목당 5회 녹음`:`일반 세트 · 문항 시간 ${r.questionTimings?.length||0}개`;
-    const scriptEditor=isExamPrepRound(r)?`<div class="round-edit-section"><h4>시험대비 제목·내용 수정</h4><div class="exam-prep-grid">${examPrepSectionsFromRound(r).map((section,index)=>`<div class="exam-prep-editor"><div class="field"><label>${index+1}번 덩어리 제목</label><input class="input" value="${escapeHtml(section.title)}" data-exam-title="${r.id}|${index}"></div><div class="field"><label>${index+1}번 덩어리 내용</label><textarea class="input" data-exam-script="${r.id}|${index}">${escapeHtml(questionsToText(section.questions,true))}</textarea></div></div>`).join("")}</div><button class="btn primary" data-save-exam-script="${r.id}">세 덩어리 저장</button></div>`:`<div class="round-edit-section"><h4>대본 수정</h4><p class="help">번호는 한 줄에, 각 문장은 영어 → Tab 키 → 한글 순서로 입력하세요. 문항 수가 바뀌면 묶음도 다시 나눕니다.</p><textarea class="input round-script-textarea" data-round-script="${r.id}">${escapeHtml(questionsToText(r.questions||[]))}</textarea><button class="btn primary" data-save-round-script="${r.id}">대본 저장</button></div>`;
-    const audioEditors=isExamPrepRound(r)?"":`<div><label class="help">전체 음원 1개 (선택사항)</label><input type="file" accept="audio/*" data-whole-audio="${r.id}">${r.wholeAudioUrl?`<audio class="audio-mini" controls data-timing-audio="${r.id}" src="${escapeHtml(r.wholeAudioUrl)}"></audio>`:""}</div>
-      <div class="timing-editor"><label><b>문항별 시작 시간 일괄 입력</b></label><p class="help">표 전체를 그대로 붙여넣거나, 각 줄에 <b>1번 01:41</b> 형식으로 입력하세요. 같은 지문을 공유하는 고1 16·17번은 같은 시작 시간을 사용할 수 있습니다.</p><div class="row wrap"><button class="btn small" data-analyze-timings="${r.id}" ${r.wholeAudioUrl?'':'disabled'}>음원 분석·자동 타이밍</button><button class="btn ghost small hidden" data-cancel-timings="${r.id}">분석 중지</button></div><p class="help" role="status" aria-live="polite" data-analysis-status="${r.id}"></p><div data-timing-result="${r.id}"></div><textarea class="input" data-question-timings="${r.id}" placeholder="1번 01:41\n2번 02:28">${escapeHtml(timingText)}</textarea><div class="row wrap"><button class="btn primary small" data-save-question-timings="${r.id}">문항 시간 저장</button><span class="help" data-timing-summary="${r.id}">${timingText?`${r.questionTimings.length}개 저장됨`:"저장된 문항 시간이 없습니다."}</span></div></div>`;
+    const typeLabel=isExamPrepRound(r)?`<span class="tag warn">시험대비</span> 항목당 녹음 5회`:`문항 시간 ${r.questionTimings?.length||0}개`;
+    const scriptEditor=isExamPrepRound(r)?`<div class="round-edit-section"><h4>내용</h4><div class="exam-prep-grid">${examPrepSectionsFromRound(r).map((section,index)=>`<div class="exam-prep-editor"><div class="field"><label>${index+1} 제목</label><input class="input" value="${escapeHtml(section.title)}" data-exam-title="${r.id}|${index}"></div><div class="field"><label>${index+1} 내용</label><textarea class="input" data-exam-script="${r.id}|${index}">${escapeHtml(questionsToText(section.questions,true))}</textarea></div></div>`).join("")}</div><button class="btn primary" data-save-exam-script="${r.id}">저장</button></div>`:`<details class="round-edit-section"><summary><b>대본</b> <span class="help">${r.questions?.length||0}문항</span></summary><textarea class="input round-script-textarea" data-round-script="${r.id}" style="margin-top:10px">${escapeHtml(questionsToText(r.questions||[]))}</textarea><div class="row"><button class="btn primary" data-save-round-script="${r.id}">대본 저장</button><span class="help">문항 수가 바뀌면 묶음도 다시 나눕니다.</span></div></details>`;
+    const audioEditors=isExamPrepRound(r)?"":`<div class="round-edit-section"><h4>전체 음원과 문항 시간</h4><input type="file" accept="audio/*" data-whole-audio="${r.id}">${r.wholeAudioUrl?`<audio class="audio-mini" controls data-timing-audio="${r.id}" src="${escapeHtml(r.wholeAudioUrl)}"></audio>`:""}
+      <div class="timing-editor"><div class="row wrap"><button class="btn small" data-analyze-timings="${r.id}" ${r.wholeAudioUrl?'':'disabled'}>자동 타이밍</button><button class="btn ghost small hidden" data-cancel-timings="${r.id}">분석 중지</button><span class="help">한 줄에 하나씩 <b>1번 01:41</b></span></div><p class="help" role="status" aria-live="polite" data-analysis-status="${r.id}"></p><div data-timing-result="${r.id}"></div><textarea class="input" data-question-timings="${r.id}" placeholder="1번 01:41\n2번 02:28">${escapeHtml(timingText)}</textarea><div class="row wrap"><button class="btn primary small" data-save-question-timings="${r.id}">문항 시간 저장</button><span class="help" data-timing-summary="${r.id}">${timingText?`${r.questionTimings.length}개 저장됨`:"저장된 시간 없음"}</span></div><div class="timing-review" data-timing-review="${r.id}"></div></div></div>`;
     const gradeOptions=`<option value="">학년 미지정</option>${GRADES.map(grade=>`<option value="${grade}" ${r.grade===grade?"selected":""}>${grade}</option>`).join("")}`;
-    return `<div class="round-card"><div class="section-title round-summary"><div><h3>${escapeHtml(r.title)}</h3><div class="help">${r.grade?escapeHtml(r.grade):'<span class="status-pill warn">학년 미지정</span>'} · ${r.questions?.length||0}문제 · ${groupRanges(r).length}묶음 · ${typeLabel} · 학생에게 ${r.visible===false?'숨김':'표시 중'}</div></div><div class="row wrap"><button class="btn small" data-toggle-round="${r.id}">${r.visible===false?'표시':'숨김'}</button><button class="btn danger small" data-delete-round="${r.id}">회차 삭제</button></div></div><div class="round-details"><div class="round-edit-section"><h4>회차 이름·학년 수정</h4><div class="row wrap"><input class="input grow" value="${escapeHtml(r.title)}" data-round-title="${r.id}" maxlength="100"><select class="input round-grade-select" data-round-grade="${r.id}">${gradeOptions}</select><button class="btn primary" data-save-round-title="${r.id}">이름·학년 저장</button></div></div>${scriptEditor}${audioEditors}${groupEditors}</div></div>`;
+    return `<div class="round-card"><div class="section-title round-summary"><div><h3>${escapeHtml(r.title)}</h3><div class="help" style="margin:0">${r.grade?escapeHtml(r.grade):'<span class="tag warn">학년 미지정</span>'} · ${r.questions?.length||0}문항 · ${groupRanges(r).length}묶음 · ${typeLabel} · ${r.visible===false?'<span class="tag">숨김</span>':'학생에게 표시 중'}</div></div><div class="row wrap"><button class="btn ${r.visible===false?"primary":""} small" data-toggle-round="${r.id}">${r.visible===false?'표시':'숨김'}</button><button class="btn danger small" data-delete-round="${r.id}">삭제</button></div></div><div class="round-details">${audioEditors}${scriptEditor}${groupEditors}<details class="round-edit-section"><summary><b>이름·학년</b></summary><div class="row wrap" style="margin-top:10px"><input class="input grow" value="${escapeHtml(r.title)}" data-round-title="${r.id}" maxlength="100"><select class="input round-grade-select" data-round-grade="${r.id}">${gradeOptions}</select><button class="btn primary" data-save-round-title="${r.id}">저장</button></div></details></div></div>`;
 }
 async function saveRoundTitle(roundId){
   const input=document.querySelector(`[data-round-title="${CSS.escape(roundId)}"]`),gradeInput=document.querySelector(`[data-round-grade="${CSS.escape(roundId)}"]`),title=input?.value.trim(),grade=gradeInput?.value||"";if(!title)return alert("회차 이름을 입력하세요.");if(!GRADES.includes(grade))return alert("학년을 선택하세요.");
@@ -212,18 +226,11 @@ async function analyzeRoundTimings(roundId,button){
   try{
     progress("전체 음원 읽는 중…");let entry=roundTimingBlobs.get(roundId);
     if(!entry||entry.source!==source){
-      // Media playback can cache a response without CORS headers. Fetch fresh
-      // bytes for analysis rather than reusing that response or a stale 304.
-      let response;
-      try{response=await fetch(source,{cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(60000)])});}
-      catch(error){if(controller.signal.aborted)throw error;throw new Error("전체 음원을 읽지 못했습니다. 인터넷 연결을 확인한 뒤 다시 분석하세요. 계속 실패하면 음원 저장소의 브라우저 접근 설정(CORS)을 확인해야 합니다.");}
-      if(!response.ok)throw new Error(`전체 음원을 내려받지 못했습니다. (${response.status})`);
-      if(Number(response.headers.get('content-length'))>=100*1024*1024)throw new Error("100MB 미만의 음원이 필요합니다.");
-      entry={source,blob:await response.blob()};if(roundTimingBlobs.size>=2)roundTimingBlobs.delete(roundTimingBlobs.keys().next().value);roundTimingBlobs.set(roundId,entry);
+      entry={source,blob:await fetchStoredAudio(source,controller.signal)};if(roundTimingBlobs.size>=2)roundTimingBlobs.delete(roundTimingBlobs.keys().next().value);roundTimingBlobs.set(roundId,entry);
     }
     const result=await analyzeAudioTiming({blob:entry.blob,questions:round.questions,status:progress,signal:controller.signal});
     const current=state.rounds.find(r=>r.id===roundId);if(!input.isConnected||current?.wholeAudioUrl!==source||JSON.stringify(current.questions)!==scriptSignature)throw new Error("분석 중 회차·음원·대본이 변경되었습니다. 새 내용을 기준으로 다시 분석하세요.");
-    input.value=timingsToText(result.timings);showTimingResult(document.querySelector(`[data-timing-result="${selector}"]`),result,document.querySelector(`[data-timing-audio="${selector}"]`));progress(result.missing?.length?`${result.timings.length}문항 제안 완료 · ${result.missing.length}문항은 위치를 찾지 못했습니다. 음원을 들어 직접 입력하세요.`:"자동 타이밍 제안 완료. 확인·수정 후 ‘문항 시간 저장’을 누르세요.");
+    input.value=timingsToText(result.timings);input.dispatchEvent(new Event("input"));showTimingResult(document.querySelector(`[data-timing-result="${selector}"]`),result);progress(result.missing?.length?`${result.timings.length}문항 제안 · ${result.missing.length}문항은 찾지 못해 비워 두었습니다.`:"들어 보고 고친 뒤 ‘문항 시간 저장’을 누르세요.");
   }catch(error){progress(controller.signal.aborted?"분석을 중지했습니다. 다시 누르면 완료된 구간부터 이어갑니다.":error.message);}
   finally{roundTimingControllers.delete(roundId);button.disabled=false;save.disabled=false;input.disabled=false;cancel.classList.add("hidden");cancel.onclick=null;}
 }
@@ -238,19 +245,53 @@ async function loadProgress(){
   state.managementStudentNos=new Set(groupSnap.exists()&&Array.isArray(groupSnap.data().studentNos)?groupSnap.data().studentNos:[]);state.progressData={students,rounds,progress,logs};renderProgressView();
 }
 function renderProgressView(){
-  if(!state.progressData)return;const managed=state.progressView==="managed";$("progressViewTitle").textContent=managed?"관리그룹 주간 현황":"학생별 현재 진도";$("showAllProgress").className=`btn ${managed?"ghost":"primary"} small`;$("showManagedProgress").className=`btn ${managed?"primary":"ghost"} small`;$("managementEditControls").classList.toggle("hidden",managed);$("managementWeekControls").classList.toggle("hidden",!managed);$("managementGroupCount").textContent=`${state.managementStudentNos.size}명 관리 중`;if(managed)renderManagedWeeklyProgress();else renderAllProgress();
+  if(!state.progressData)return;const view=state.progressView,managed=view==="managed";
+  $("progressViewTitle").textContent={all:"학생별 진도",managed:"관리그룹 주간",rounds:"회차별 진도"}[view];
+  for(const [id,name] of [["showAllProgress","all"],["showManagedProgress","managed"],["showRoundProgress","rounds"]])$(id).className=`btn ${view===name?"primary":"ghost"} small`;
+  $("managementEditControls").classList.toggle("hidden",view!=="all");$("managementWeekControls").classList.toggle("hidden",!managed);$("managementGroupCount").textContent=`${state.managementStudentNos.size}명 관리 중`;
+  if(managed)renderManagedWeeklyProgress();else if(view==="rounds")renderRoundProgress();else renderAllProgress();
 }
 function renderAllProgress(){
   const {students,rounds,progress}=state.progressData,byStudent=new Map();for(const item of progress){const prev=byStudent.get(item.studentNo);if(!prev||(item.updatedAt?.seconds||0)>(prev.updatedAt?.seconds||0))byStudent.set(item.studentNo,item);}
-  $("progressTableHead").innerHTML=`<tr><th>관리</th><th>학번</th><th>이름</th><th>최근 위치</th><th>음원 재생</th><th>녹음</th><th>최근 활동</th><th>열람</th></tr>`;
-  $("progressTableBody").innerHTML=students.map(student=>{const checked=state.managementStudentNos.has(student.studentNo)?"checked":"",item=byStudent.get(student.studentNo);if(!item)return `<tr><td><input type="checkbox" data-manage-student="${escapeHtml(student.studentNo)}" ${checked} aria-label="${escapeHtml(student.name)} 관리그룹 선택"></td><td>${escapeHtml(student.studentNo)}</td><td>${escapeHtml(student.name)}</td><td class="muted">시작 전</td><td>-</td><td>-</td><td>-</td><td><button class="btn ghost small" data-detail="${escapeHtml(student.studentNo)}">상세</button></td></tr>`;const round=rounds.get(item.roundId),goal=progressGoal(round),isExam=isExamPrepRound(round)||Number.isInteger(item.sessionIndex);return `<tr><td><input type="checkbox" data-manage-student="${escapeHtml(student.studentNo)}" ${checked} aria-label="${escapeHtml(student.name)} 관리그룹 선택"></td><td>${escapeHtml(student.studentNo)}</td><td>${escapeHtml(student.name)}</td><td>${escapeHtml(round?.title||item.roundTitle||"")}<br>${escapeHtml(item.groupLabel||"")}${isExam?` · ${Number(item.sessionIndex)+1}번 항목`:""} · ${(item.listenCount||0)+(item.recordCount||0)}/${isExam?5:goal.total}</td><td>${isExam?"음원 없음":`${item.listenCount||0}회<br>${fmtSec(item.totalListenSec)}`}</td><td>${item.recordCount||0}/${isExam?5:goal.record}회<br>${fmtSec(item.totalRecordSec)}</td><td>${fmtDate(item.updatedAt)}</td><td><button class="btn primary small" data-detail="${escapeHtml(student.studentNo)}">상세</button></td></tr>`;}).join("");
+  $("progressTableHead").innerHTML=`<tr><th></th><th>학번</th><th>이름</th><th>최근 위치</th><th>듣기</th><th>녹음</th><th>최근 활동</th><th></th></tr>`;
+  $("progressTableBody").innerHTML=students.map(student=>{const checked=state.managementStudentNos.has(student.studentNo)?"checked":"",item=byStudent.get(student.studentNo);if(!item)return `<tr><td><input type="checkbox" data-manage-student="${escapeHtml(student.studentNo)}" ${checked} aria-label="${escapeHtml(student.name)} 관리그룹 선택"></td><td>${escapeHtml(student.studentNo)}</td><td>${escapeHtml(student.name)}</td><td class="muted">시작 전</td><td class="muted">-</td><td class="muted">-</td><td class="muted">-</td><td><button class="btn ghost small" data-detail="${escapeHtml(student.studentNo)}">상세</button></td></tr>`;const round=rounds.get(item.roundId),goal=progressGoal(round),isExam=isExamPrepRound(round)||Number.isInteger(item.sessionIndex);return `<tr><td><input type="checkbox" data-manage-student="${escapeHtml(student.studentNo)}" ${checked} aria-label="${escapeHtml(student.name)} 관리그룹 선택"></td><td>${escapeHtml(student.studentNo)}</td><td>${escapeHtml(student.name)}</td><td>${escapeHtml(round?.title||item.roundTitle||"")}<br><span class="help">${escapeHtml(item.groupLabel||"")}${isExam?` · ${Number(item.sessionIndex)+1}번 항목`:""} · ${(item.listenCount||0)+(item.recordCount||0)}/${isExam?5:goal.total}</span></td><td>${isExam?'<span class="muted">-</span>':`${item.listenCount||0}/3<br><span class="help">${fmtSec(item.totalListenSec)}</span>`}</td><td>${item.recordCount||0}/${isExam?5:goal.record}<br><span class="help">${fmtSec(item.totalRecordSec)}</span></td><td>${fmtDate(item.updatedAt)}</td><td><button class="btn small" data-detail="${escapeHtml(student.studentNo)}">상세</button></td></tr>`;}).join("");
   const boxes=[...document.querySelectorAll("[data-manage-student]")];$("selectAllStudents").checked=Boolean(boxes.length)&&boxes.every(box=>box.checked);boxes.forEach(box=>box.addEventListener("change",()=>{$("selectAllStudents").checked=boxes.every(item=>item.checked);}));bindDetailButtons();
 }
 function isCompletionLog(log){return log.type==="record"&&Number(log.readNo)>=(Number.isInteger(log.sessionIndex)?5:6);}
 function renderManagedWeeklyProgress(){
   const {students,logs}=state.progressData,managed=students.filter(student=>state.managementStudentNos.has(student.studentNo)),dates=weekDates($("managementWeek").value||koreaDateKey()),dayNames=["월","화","수","목","금","토","일"];
-  $("managementWeek").value=dates[0].key;$("managementWeekLabel").textContent=`${dates[0].key} ~ ${dates[6].key}`;$("progressTableHead").innerHTML=`<tr><th>학번</th><th>이름</th>${dates.map((item,index)=>`<th class="weekly-day-head">${dayNames[index]}<br><span>${item.key.slice(5)}</span></th>`).join("")}<th>주간 완료</th><th>열람</th></tr>`;
-  $("progressTableBody").innerHTML=managed.map(student=>{let completedDays=0;const days=dates.map(item=>{const dayLogs=logs.filter(log=>log.studentNo===student.studentNo&&log.createdAt&&koreaDateKey(log.createdAt)===item.key),complete=dayLogs.some(isCompletionLog),status=complete?"complete":dayLogs.length?"partial":"none",symbol=complete?"○":dayLogs.length?"△":"×";if(complete)completedDays+=1;return `<td class="weekly-cell"><span class="weekly-status ${status}" title="${item.key} · ${dayLogs.length}회 활동">${symbol}</span></td>`;}).join("");return `<tr><td>${escapeHtml(student.studentNo)}</td><td>${escapeHtml(student.name)}</td>${days}<td><b>${completedDays}/7일</b></td><td><button class="btn primary small" data-detail="${escapeHtml(student.studentNo)}">상세</button></td></tr>`;}).join("")||`<tr><td colspan="11" class="muted">관리그룹에 등록된 학생이 없습니다. 전체 학생 보기에서 학생을 체크해 저장하세요.</td></tr>`;bindDetailButtons();
+  $("managementWeek").value=dates[0].key;$("managementWeekLabel").textContent=`${dates[0].key} ~ ${dates[6].key}`;$("progressTableHead").innerHTML=`<tr><th>학번</th><th>이름</th>${dates.map((item,index)=>`<th class="weekly-day-head">${dayNames[index]}<br><span>${item.key.slice(5)}</span></th>`).join("")}<th>완료</th><th></th></tr>`;
+  $("progressTableBody").innerHTML=managed.map(student=>{let completedDays=0;const days=dates.map(item=>{const dayLogs=logs.filter(log=>log.studentNo===student.studentNo&&log.createdAt&&koreaDateKey(log.createdAt)===item.key),complete=dayLogs.some(isCompletionLog),status=complete?"complete":dayLogs.length?"partial":"none",symbol=complete?"○":dayLogs.length?"△":"×";if(complete)completedDays+=1;return `<td class="weekly-cell"><span class="weekly-status ${status}" title="${item.key} · ${dayLogs.length}회 활동">${symbol}</span></td>`;}).join("");return `<tr><td>${escapeHtml(student.studentNo)}</td><td>${escapeHtml(student.name)}</td>${days}<td><b>${completedDays}/7일</b></td><td><button class="btn small" data-detail="${escapeHtml(student.studentNo)}">상세</button></td></tr>`;}).join("")||`<tr><td colspan="11" class="muted">관리그룹이 비어 있습니다. 학생별 보기에서 체크해 저장하세요.</td></tr>`;bindDetailButtons();
+}
+// What a student must finish in a round: each group (regular) or the six exam-prep items.
+function roundProgressItems(round){
+  if(isExamPrepRound(round))return Array.from({length:6},(_,sessionIndex)=>({groupIndex:sessionIndex%3,sessionIndex,label:`${groupLabel(round,sessionIndex%3)}(${sessionIndex+1})`}));
+  return groupRanges(round).map((_,groupIndex)=>({groupIndex,sessionIndex:null,label:groupLabel(round,groupIndex)}));
+}
+function itemKey(groupIndex,sessionIndex){return `${Number(groupIndex)}|${Number.isInteger(sessionIndex)?sessionIndex:""}`;}
+// Per round: who started, who finished every item, and each student's share of the required steps.
+function summarizeRoundProgress(round,progress,students=[]){
+  const items=roundProgressItems(round),goal=progressGoal(round),names=new Map(students.map(student=>[student.studentNo,student.name])),byStudent=new Map();
+  for(const item of progress){if(item.roundId!==round.id)continue;if(!byStudent.has(item.studentNo))byStudent.set(item.studentNo,new Map());byStudent.get(item.studentNo).set(itemKey(item.groupIndex,item.sessionIndex),item);}
+  const rows=[...byStudent].map(([studentNo,records])=>{
+    let steps=0,latest=0;
+    const cells=items.map(item=>{const record=records.get(itemKey(item.groupIndex,item.sessionIndex)),listen=Math.min(goal.listen,Number(record?.listenCount)||0),recorded=Math.min(goal.record,Number(record?.recordCount)||0);steps+=listen+recorded;latest=Math.max(latest,record?.updatedAt?.seconds||0);return {label:item.label,listen,record:recorded,status:listen+recorded===goal.total?"done":listen+recorded?"partial":"none"};});
+    return {studentNo,name:names.get(studentNo)||[...records.values()][0]?.name||"",cells,percent:items.length?Math.round(steps/(items.length*goal.total)*100):0,done:cells.length>0&&cells.every(cell=>cell.status==="done"),latest};
+  }).filter(row=>row.cells.some(cell=>cell.status!=="none")).sort((a,b)=>b.percent-a.percent||a.studentNo.localeCompare(b.studentNo,"ko",{numeric:true}));
+  return {items,goal,rows,started:rows.length,completed:rows.filter(row=>row.done).length,average:rows.length?Math.round(rows.reduce((sum,row)=>sum+row.percent,0)/rows.length):0,itemDone:items.map((_,index)=>rows.filter(row=>row.cells[index].status==="done").length)};
+}
+function renderRoundProgress(){
+  const {students,rounds,progress}=state.progressData,active=new Set(progress.map(item=>item.roundId));
+  const list=[...rounds.values()].filter(round=>round.visible!==false||active.has(round.id)).sort(compareRoundsForList);
+  $("progressTableHead").innerHTML=`<tr><th>회차</th><th>시작한 학생</th><th>모두 완료</th><th title="시작한 학생 기준">평균 진행률</th><th>묶음별 완료 인원</th><th>학생별</th></tr>`;
+  $("progressTableBody").innerHTML=list.map(round=>{
+    const summary=summarizeRoundProgress(round,progress,students),open=state.expandedProgressRoundId===round.id;
+    const cellText=(cell,goal)=>cell.status==="done"?"완료":cell.status==="none"?"시작 전":goal.listen?`듣기 ${cell.listen}/${goal.listen} · 녹음 ${cell.record}/${goal.record}`:`녹음 ${cell.record}/${goal.record}`;
+    const detail=open?`<tr class="round-progress-detail"><td colspan="6">${summary.rows.length?`<div class="round-student-list">${summary.rows.map(row=>`<div class="round-student"><div class="round-student-head"><b>${escapeHtml(row.studentNo)} ${escapeHtml(row.name)}</b><span class="status-pill ${row.done?"success":"warn"}">${row.done?"완료":`${row.percent}%`}</span><span class="help">최근 ${row.latest?fmtDate({seconds:row.latest,toDate:()=>new Date(row.latest*1000)}):"-"}</span><button class="btn ghost small" data-detail="${escapeHtml(row.studentNo)}">상세</button></div><div class="round-student-cells">${row.cells.map(cell=>`<span class="progress-cell ${cell.status}" title="${escapeHtml(cell.label)}">${escapeHtml(cell.label)} · ${cellText(cell,summary.goal)}</span>`).join("")}</div></div>`).join("")}</div>`:`<span class="muted">아직 시작한 학생이 없습니다.</span>`}</td></tr>`:"";
+    return `<tr><td><b>${escapeHtml(round.title||"")}</b><br><span class="help">${escapeHtml(round.grade||"학년 미지정")}${round.visible===false?" · 숨김":""}</span></td><td class="nowrap"><b>${summary.started}명</b><span class="muted"> / ${students.length}</span></td><td class="nowrap"><b>${summary.completed}명</b></td><td><div class="round-progress-bar"><progress max="100" value="${summary.average}"></progress><b>${summary.started?`${summary.average}%`:"-"}</b></div></td><td><div class="round-student-cells">${summary.items.map((item,index)=>`<span class="progress-cell ${summary.itemDone[index]?"done":"none"}">${escapeHtml(item.label)} ${summary.itemDone[index]}명</span>`).join("")}</div></td><td><button class="btn ${open?"primary":""} small" data-round-progress="${escapeHtml(round.id)}" aria-expanded="${open}">${open?"접기":"보기"}</button></td></tr>${detail}`;
+  }).join("")||`<tr><td colspan="6" class="muted">학생에게 표시 중인 회차가 없습니다.</td></tr>`;
+  document.querySelectorAll("[data-round-progress]").forEach(button=>button.addEventListener("click",()=>{const id=button.dataset.roundProgress;state.expandedProgressRoundId=state.expandedProgressRoundId===id?null:id;renderRoundProgress();}));
+  bindDetailButtons();
 }
 function bindDetailButtons(){document.querySelectorAll("[data-detail]").forEach(button=>button.addEventListener("click",()=>showStudentDetail(button.dataset.detail)));}
 async function saveManagementGroup(){const studentNos=[...document.querySelectorAll("[data-manage-student]:checked")].map(box=>box.dataset.manageStudent);await setDoc(doc(db,"settings","managementGroup"),{studentNos,updatedAt:serverTimestamp()});state.managementStudentNos=new Set(studentNos);$("managementGroupCount").textContent=`${studentNos.length}명 관리 중`;alert(`${studentNos.length}명을 관리그룹으로 저장했습니다.`);}
@@ -262,7 +303,7 @@ async function showStudentDetail(studentNo){
   const logs=lSnap.docs.map(d=>({id:d.id,...d.data()})).filter(l=>l.studentNo===studentNo).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
   $("detailTitle").textContent=`${studentNo} ${name} 상세`;
   const summary=ps.length?`<h3>묶음별 진도</h3>${ps.map(p=>{const round=state.rounds.find(r=>r.id===p.roundId),isExam=isExamPrepRound(round)||Number.isInteger(p.sessionIndex);return `<div class="log-item"><b>${escapeHtml(p.roundTitle||"")} · ${escapeHtml(p.groupLabel||"")}${isExam?` · ${Number(p.sessionIndex)+1}번 항목`:""}</b><br>${isExam?`녹음 ${p.recordCount||0}/5 (${fmtSec(p.totalRecordSec)})`:`음원 ${p.listenCount||0}/3 (${fmtSec(p.totalListenSec)}) · 녹음 ${p.recordCount||0}/3 (${fmtSec(p.totalRecordSec)})`}<br><span class="help">최근 ${fmtDate(p.updatedAt)}</span></div>`;}).join("")}`:`<div class="muted">진도 기록이 없습니다.</div>`;
-  const history=logs.length?`<h3>활동 기록</h3>${logs.map(l=>{const isExam=Number.isInteger(l.sessionIndex),attempt=l.type==='record'?`녹음 ${isExam?Math.max(1,Number(l.readNo)||1):Math.max(1,Number(l.readNo||4)-3)}회`:`듣기 ${Math.max(1,Number(l.readNo||1))}회`;return `<div class="log-item"><div class="row" style="justify-content:space-between"><b>${l.type==='record'?'🎙 녹음':'▶ 음원 재생'} · ${escapeHtml(l.roundTitle||"")} · ${escapeHtml(l.groupLabel||l.questionRange||"")}${isExam?` · ${Number(l.sessionIndex)+1}번 항목`:""}</b><span class="help">${fmtDate(l.createdAt)}</span></div><div>${attempt} · ${fmtSec(l.durationSec)}</div>${l.recordingUrl?`<audio class="audio-mini" controls src="${escapeHtml(l.recordingUrl)}"></audio>`:""}</div>`;}).join("")}`:`<div class="muted">활동 기록이 없습니다.</div>`;
+  const history=logs.length?`<h3>활동 기록</h3>${logs.map(l=>{const isExam=Number.isInteger(l.sessionIndex),attempt=l.type==='record'?`녹음 ${isExam?Math.max(1,Number(l.readNo)||1):Math.max(1,Number(l.readNo||4)-3)}회`:`듣기 ${Math.max(1,Number(l.readNo||1))}회`;return `<div class="log-item"><div class="row" style="justify-content:space-between"><b>${escapeHtml(l.roundTitle||"")} · ${escapeHtml(l.groupLabel||l.questionRange||"")}${isExam?` · ${Number(l.sessionIndex)+1}번 항목`:""}</b><span class="help" style="margin:0">${fmtDate(l.createdAt)}</span></div><div class="${l.type==='record'?"":"muted"}">${attempt} · ${fmtSec(l.durationSec)}</div>${l.recordingUrl?`<audio class="audio-mini" controls src="${escapeHtml(l.recordingUrl)}"></audio>`:""}</div>`;}).join("")}`:`<div class="muted">활동 기록이 없습니다.</div>`;
   $("detailBody").innerHTML=summary+history;$("detailModal").classList.remove("hidden");
 }
 
@@ -278,6 +319,7 @@ $("bulkAddBtn").addEventListener("click",async()=>{const rows=parseStudentRows($
 $("refreshStudents").addEventListener("click",loadStudents);$("refreshRounds").addEventListener("click",loadRounds);$("refreshProgress").addEventListener("click",loadProgress);$("closeModal").addEventListener("click",()=>$("detailModal").classList.add("hidden"));$("detailModal").addEventListener("click",e=>{if(e.target===$("detailModal"))$("detailModal").classList.add("hidden");});
 $("showAllProgress").addEventListener("click",()=>{state.progressView="all";renderProgressView();});
 $("showManagedProgress").addEventListener("click",()=>{state.progressView="managed";renderProgressView();});
+$("showRoundProgress").addEventListener("click",()=>{state.progressView="rounds";renderProgressView();});
 $("saveManagementGroup").addEventListener("click",saveManagementGroup);
 $("selectAllStudents").addEventListener("change",event=>{document.querySelectorAll("[data-manage-student]").forEach(box=>{box.checked=event.target.checked;});});
 $("managementWeek").addEventListener("change",()=>{if(state.progressView==="managed")renderManagedWeeklyProgress();});
@@ -287,5 +329,5 @@ $("managementWeek").value=koreaDateKey();
 
 initTimingSettings();
 initPastExamImport({save:saveImportedRound});
-initBulkImport({save:saveImportedRound,rounds:()=>state.rounds});
+initBulkImport({save:saveImportedRound,update:fillImportedRound,rounds:()=>state.rounds});
 loadStudents();loadRounds();

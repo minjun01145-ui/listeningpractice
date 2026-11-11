@@ -31,7 +31,7 @@ export async function verifyDeployment(origin, revision = Date.now().toString())
   const importer = await request(importPath);
   assert.equal(importer.status, 200, 'Import module is unavailable');
   assert.match(await importer.text(), /\/api\/past-exam/, 'Import API is not connected');
-  for (const [path, marker] of [['/audio-timing.js', /analyzeAudioTiming/], ['/timing-match.js', /alignQuestions/], ['/speech-worker.js', /onnx-community\/whisper-base'/], ['/speech-session.js', /runSpeechWorker/], ['/speech-download.js', /sizedModelResponse/]]) {
+  for (const [path, marker] of [['/audio-timing.js', /analyzeAudioTiming/], ['/timing-match.js', /alignQuestions/], ['/timing-review.js', /mountTimingReview/], ['/speech-worker.js', /onnx-community\/whisper-large-v3-turbo'/], ['/speech-session.js', /runSpeechWorker/], ['/speech-download.js', /sizedModelResponse/]]) {
     const module = await request(path);
     assert.equal(module.status, 200, `Timing module ${path} is unavailable`);
     assert.match(await module.text(), marker, `Timing module ${path} has stale code`);

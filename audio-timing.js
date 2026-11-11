@@ -1,14 +1,23 @@
-import { runSpeechWorker } from './speech-session.js?v=20261010-1';
+import { runSpeechWorker } from './speech-session.js?v=20261111-1';
 import { energyProfile, speechOnsets, chunkPlan, quietestPoint, badTranscript, uncoveredSpeech, annotation, alignQuestions, cueWindows, findCue, findInstruction, questionStart, silenceStart, buildTimings } from './timing-match.js?v=20261010-1';
 
 
 const $ = id => document.getElementById(id);
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const SETTINGS_KEY = 'listening-teacher:ollama';
-const CACHE_PREFIX = 'listening-teacher:asr:v3:';
+// v4: transcripts are kept per speech model, so a turbo run never reuses base text.
+const CACHE_PREFIX = 'listening-teacher:asr:v4:';
 const checkpoints = new Map();
 let active = false;
 let speechWorker = null;
+
+// Whisper large-v3-turbo runs on WebGPU with fp16 shaders (current Chrome/Edge on
+// a GPU such as Radeon RX 6600). Without it the small CPU model is the fallback.
+export async function speechEngine() {
+  try { const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }); if (adapter?.features.has('shader-f16')) return 'turbo'; } catch {}
+  return 'base';
+}
+const ENGINE_LABEL = { turbo: 'Whisper large-v3-turbo (GPU)', base: 'Whisper base (CPU)' };
 
 export function formatTiming(seconds) {
   const sec = Math.max(0, Math.floor(seconds));
@@ -59,29 +68,29 @@ export function timingConnection() {
 }
 export function initTimingSettings() {
   const saved = readSettings(), status = text => { $('ollamaStatus').textContent = text; };
-  if (saved?.apiKey) { $('ollamaApiKey').value = saved.apiKey; $('ollamaModel').value = saved.model || $('ollamaModel').value; status('저장된 API 키를 불러왔습니다.'); }
+  if (saved?.apiKey) { $('ollamaApiKey').value = saved.apiKey; $('ollamaModel').value = saved.model || $('ollamaModel').value; status('저장된 키 사용 중'); }
   else $('timingSettings').open = true;
   $('ollamaSaveBtn').addEventListener('click', () => {
     const { apiKey, model } = timingConnection();
-    if (!apiKey) return status('저장할 API 키를 입력하세요.');
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiKey, model })); status('이 브라우저에 저장했습니다. 다음에 들어와도 자동으로 입력됩니다.'); }
-    catch { status('브라우저 저장소를 사용할 수 없어 저장하지 못했습니다. (시크릿 창이면 일반 창에서 저장하세요.)'); }
+    if (!apiKey) return status('키를 입력하세요.');
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiKey, model })); status('저장했습니다.'); }
+    catch { status('브라우저 저장소를 쓸 수 없습니다. 시크릿 창이 아닌지 확인하세요.'); }
   });
   $('ollamaConnectBtn').addEventListener('click', async () => {
     const button = $('ollamaConnectBtn'); button.disabled = true; status('연결 확인 중…');
     try {
       const result = await request('ollama', timingConnection());
       const stored = readSettings();
-      status(`${result.model} 연결 확인 완료${stored?.apiKey === timingConnection().apiKey ? ' · 저장됨' : ' · 다음에도 쓰려면 ‘저장’을 누르세요'}`);
+      status(`${result.model} 연결 확인 완료${stored?.apiKey === timingConnection().apiKey ? '' : ' · 아직 저장 안 됨'}`);
     } catch (error) { status(error.message); }
     finally { button.disabled = false; }
   });
   $('ollamaForgetBtn').addEventListener('click', () => {
     $('ollamaApiKey').value = '';
     try { localStorage.removeItem(SETTINGS_KEY); } catch {}
-    status('API 키를 지우고 이 브라우저의 저장 기록도 삭제했습니다.');
+    status('키를 지웠습니다.');
   });
-  $('ollamaApiKey').addEventListener('input', () => status('새 API 키가 입력되었습니다. ‘저장’ 후 ‘연결 확인’을 누르세요.'));
+  $('ollamaApiKey').addEventListener('input', () => status('저장 안 된 키'));
   window.addEventListener('beforeunload', event => { if (active) { event.preventDefault(); event.returnValue = ''; } });
 }
 
@@ -106,11 +115,11 @@ function saveCheckpoint(checkpoint) {
   } catch {}
 }
 
-async function transcribe(samples, start, end, language, signal, progress) {
-  speechWorker ||= new Worker(new URL('./speech-worker.js?v=20261010-1', import.meta.url), { type: 'module' });
+async function transcribe(samples, start, end, language, engine, signal, progress) {
+  speechWorker ||= new Worker(new URL('./speech-worker.js?v=20261111-1', import.meta.url), { type: 'module' });
   const audio = samples.slice(Math.floor(start * 16000), Math.floor(end * 16000));
   try {
-    const result = await runSpeechWorker(speechWorker, audio, { signal, language, progress });
+    const result = await runSpeechWorker(speechWorker, audio, { signal, language, engine, progress });
     return result.segments.map(segment => ({ text: segment.text, start: +(segment.start + start).toFixed(2), end: +(segment.end + start).toFixed(2) }));
   } catch (error) { speechWorker = null; throw error; }
 }
@@ -129,20 +138,33 @@ async function decode(blob) {
   return samples;
 }
 
+// Media playback can cache a response without CORS headers. Fetch fresh bytes for
+// analysis rather than reusing that response or a stale 304.
+export async function fetchStoredAudio(url, signal) {
+  let response;
+  try { response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(60000)].filter(Boolean)) }); }
+  catch (error) { if (signal?.aborted) throw error; throw new Error('전체 음원을 읽지 못했습니다. 인터넷 연결을 확인한 뒤 다시 분석하세요. 계속 실패하면 음원 저장소의 브라우저 접근 설정(CORS)을 확인해야 합니다.'); }
+  if (!response.ok) throw new Error(`전체 음원을 내려받지 못했습니다. (${response.status})`);
+  if (Number(response.headers.get('content-length')) >= 100 * 1024 * 1024) throw new Error('100MB 미만의 음원이 필요합니다.');
+  return response.blob();
+}
+
 const minutes = ms => ms < 60000 ? '1분 이내' : `약 ${Math.round(ms / 60000)}분`;
 
 // 1) Whisper writes down the English dialogue (whole file, chunks cut at pauses),
 // 2) each question's script is aligned to it, 3) a short Korean pass finds "N번".
 // progress(fraction 0..1) is optional and only reports how far the analysis is.
-export async function analyzeAudioTiming({ blob, questions, status, signal, progress = () => {}, debug = false }) {
+// engine is 'turbo' (WebGPU) or 'base' (CPU); by default the best this device runs.
+export async function analyzeAudioTiming({ blob, questions, status, signal, progress = () => {}, debug = false, engine = null }) {
   if (active) throw new Error('다른 음원을 분석 중입니다. 해당 분석을 완료하거나 중지하세요.');
   if (!blob || blob.size >= 100 * 1024 * 1024) throw new Error('100MB 미만의 전체 음원이 필요합니다.');
   if (!questions?.length) throw new Error('문항 대본이 필요합니다.');
   active = true;
   const run = async () => {
     status('전체 음원 읽는 중…');
+    engine ||= await speechEngine();
     const bytes = await blob.arrayBuffer();
-    const checkpoint = loadCheckpoint(await fingerprint(bytes));
+    const checkpoint = loadCheckpoint(`${engine}:${await fingerprint(bytes)}`);
     const samples = await decode(new Blob([bytes]));
     const profile = energyProfile(samples), onsets = speechOnsets(profile), duration = profile.duration;
     const chunks = chunkPlan(profile);
@@ -155,7 +177,7 @@ export async function analyzeAudioTiming({ blob, questions, status, signal, prog
       if (signal?.aborted) throw new Error('분석을 중지했습니다. 완료된 구간은 저장되어 다시 누르면 이어서 진행합니다.');
       const remaining = done ? minutes((Date.now() - started) / done * (todo - done)) : '계산 중';
       const label = `1/2단계 영어 대화 인식 ${index + 1}/${chunks.length}구간 (${formatTiming(chunk.start)}/${formatTiming(duration)}) · 남은 시간 ${remaining}`;
-      const listen = (start, end) => transcribe(samples, start, end, 'en', signal, text => status(`${label} · ${text}`));
+      const listen = (start, end) => transcribe(samples, start, end, 'en', engine, signal, text => status(`${label} · ${text}`));
       let heard = await listen(chunk.start, chunk.end);
       // A looping or stretched transcript: try again as two halves cut at a pause.
       if (badTranscript(heard) && chunk.end - chunk.start > 12) {
@@ -180,7 +202,7 @@ export async function analyzeAudioTiming({ blob, questions, status, signal, prog
       progress(0.85 + 0.05 * index / gaps.length);
       const key = `${gap.start.toFixed(1)}-${gap.end.toFixed(1)}`;
       if (signal?.aborted) throw new Error('분석을 중지했습니다. 완료된 구간은 저장되어 다시 누르면 이어서 진행합니다.');
-      checkpoint.repair[key] ||= (await transcribe(samples, Math.max(0, gap.start - 0.3), Math.min(duration, gap.end + 0.5, gap.start + 29), 'en', signal, text => status(`1/2단계 놓친 대화 다시 듣기 ${index + 1}/${gaps.length} · ${text}`)))
+      checkpoint.repair[key] ||= (await transcribe(samples, Math.max(0, gap.start - 0.3), Math.min(duration, gap.end + 0.5, gap.start + 29), 'en', engine, signal, text => status(`1/2단계 놓친 대화 다시 듣기 ${index + 1}/${gaps.length} · ${text}`)))
         .filter(segment => !badTranscript([segment]) && !annotation(segment.text));
       saveCheckpoint(checkpoint);
     }
@@ -199,7 +221,7 @@ export async function analyzeAudioTiming({ blob, questions, status, signal, prog
         if (time !== null) break;
         if (signal?.aborted) throw new Error('분석을 중지했습니다. 완료된 구간은 저장되어 다시 누르면 이어서 진행합니다.');
         const key = `${window.start.toFixed(1)}-${window.end.toFixed(1)}`;
-        checkpoint.korean[key] ||= await transcribe(samples, window.start, window.end, 'ko', signal, text => status(`2/2단계 ${item.number}번 안내 위치 확인 (${index + 1}/${alignment.length}) · ${text}`));
+        checkpoint.korean[key] ||= await transcribe(samples, window.start, window.end, 'ko', engine, signal, text => status(`2/2단계 ${item.number}번 안내 위치 확인 (${index + 1}/${alignment.length}) · ${text}`));
         saveCheckpoint(checkpoint);
         time = findCue(checkpoint.korean[key], item.number, window.start, window.end);
         if (time === null && !window.scan) time = findInstruction(checkpoint.korean[key], window.start, window.end);
@@ -209,7 +231,8 @@ export async function analyzeAudioTiming({ blob, questions, status, signal, prog
     }
     const result = buildTimings(questions, alignment, cues, $('timingIncludeInstructions')?.checked !== false);
     validateTimings(result.timings, questions);
-    return { ...result, duration, provider: '이 기기 Whisper 음성인식 + 대본 대조', ...(debug ? { debug: { segments, alignment, cues, korean: checkpoint.korean, chunks } } : {}) };
+    if (engine === 'base') result.warnings.push('이 브라우저에서 WebGPU를 쓸 수 없어 정확도가 낮은 기본 음성인식(base)으로 분석했습니다. 최신 Chrome/Edge에서 다시 분석하면 large-v3-turbo로 더 정확하게 맞춥니다.');
+    return { ...result, duration, engine, provider: ENGINE_LABEL[engine], ...(debug ? { debug: { segments, alignment, cues, korean: checkpoint.korean, chunks } } : {}) };
   };
   try {
     // Holding a Web Lock tells the browser this tab is busy (helps avoid tab freezing).
@@ -217,11 +240,10 @@ export async function analyzeAudioTiming({ blob, questions, status, signal, prog
   } finally { active = false; }
 }
 
-export function showTimingResult(container, result, audio) {
-  const timings = result.timings, half = Math.ceil(timings.length / 2);
-  const cell = timing => timing ? `<td>${timing.number}번${timing.sharedWith ? ' (공통)' : ''}</td><td><button type="button" class="btn ghost small" data-seek-time="${timing.start}">${formatTiming(timing.start)} ▶</button></td>` : '<td></td><td></td>';
-  container.innerHTML = `<p class="help">${escapeHtml(result.provider)} · ${timings.length}문항 제안. 시간을 눌러 음원을 확인한 후 저장하세요.</p><div class="table-wrap"><table><thead><tr><th>문항</th><th>시작 시간</th><th>문항</th><th>시작 시간</th></tr></thead><tbody>${Array.from({ length: half }, (_, i) => `<tr>${cell(timings[i])}${cell(timings[i + half])}</tr>`).join('')}</tbody></table></div><ul class="import-warnings">${(result.warnings || []).map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul><button type="button" class="btn small" data-copy-timing-table>시간 표 복사</button>`;
-  container.querySelectorAll('[data-seek-time]').forEach(button => button.addEventListener('click', () => { if (!audio) return; audio.currentTime = Number(button.dataset.seekTime); audio.play().catch(() => {}); }));
+// Summary of an analysis; the per-question review panel plays and edits the times.
+export function showTimingResult(container, result) {
+  const timings = result.timings;
+  container.innerHTML = `<p class="help">${timings.length}문항 제안 · ${escapeHtml(result.provider)}</p><ul class="import-warnings">${(result.warnings || []).map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul><button type="button" class="btn ghost small" data-copy-timing-table>표로 복사</button>`;
   container.querySelector('[data-copy-timing-table]').addEventListener('click', async event => {
     try { await navigator.clipboard.writeText(timingsMarkdown(timings)); event.target.textContent = '복사 완료'; }
     catch { event.target.textContent = '클립보드 권한을 확인하세요.'; }

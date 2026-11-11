@@ -1,5 +1,6 @@
 import { parseQuestions, buildGroups, importedScriptText } from './round-script.js';
 import { analyzeAudioTiming, showTimingResult, parseTimingText, validateTimings, timingsText, timingConnection } from './audio-timing.js';
+import { mountTimingReview } from './timing-review.js';
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -28,7 +29,8 @@ export async function request(action, selection, binary = false) {
 export function initPastExamImport({ save }) {
   let draft = null, busy = false, objectUrl = '', timingController = null;
   const signature = questions => JSON.stringify(questions.map(q => [q.number, q.rows.map(r => r.english)]));
-  function clearTimings() { if (draft) { draft.questionTimings = []; draft.timingSignature = ''; } $('importTimings').value = ''; $('importTimingResult').innerHTML = ''; $('importTimingStatus').textContent = ''; }
+  const review = mountTimingReview({ container: $('importTimingReview'), textarea: $('importTimings'), audio: $('importAudio'), questions: () => parseQuestions($('importScript').value, { allowEnglishOnly: true }) });
+  function clearTimings() { if (draft) { draft.questionTimings = []; draft.timingSignature = ''; } $('importTimings').value = ''; $('importTimingResult').innerHTML = ''; $('importTimingStatus').textContent = ''; review.render(); }
   function selectExamType() { const high = $('importGrade').value === '고1'; $('importMonthField').classList.toggle('hidden', !high); $('importSessionField').classList.toggle('hidden', high); }
   $('importGrade').addEventListener('change', selectExamType); selectExamType();
   const year = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Seoul' }).format(new Date()));
@@ -57,6 +59,7 @@ export function initPastExamImport({ save }) {
     $('importSummary').textContent = `${questions.length}문항 · ${buildGroups(questions).length}묶음 · 해석 없는 줄 ${untranslated}개`;
     $('importQuestions').innerHTML = questions.map(q => `<div class="preview-q"><b>${q.number}번</b><div class="bilingual-preview">${q.rows.map(row => `<div>${escapeHtml(row.english)}</div><div>${escapeHtml(row.korean || '(해석 없음)')}</div>`).join('')}</div></div>`).join('');
     $('importSaveBtn').disabled = !questions.length;
+    review.render();
     return questions;
   }
   async function fetchAudio() {
@@ -112,7 +115,7 @@ export function initPastExamImport({ save }) {
   }
   async function translate(replace = false) {
     const { apiKey, model } = timingConnection();
-    if (replace && !apiKey) { status('AI 연결 설정에 Ollama API 키를 먼저 입력하세요.'); return; }
+    if (replace && !apiKey) { status('번역 설정에 Ollama API 키를 먼저 넣으세요.'); return; }
     draft.warnings = draft.warnings.filter(text => !/한국어 자동 번역|번역 요청 실패/.test(text));
     if (apiKey) {
       try { await translateWithAi(replace, { apiKey, model }); }
@@ -135,7 +138,7 @@ export function initPastExamImport({ save }) {
       preview();
     }
     try { merge(await request('translate', draft.selection)); }
-    catch (error) { draft.warnings.push(`번역 요청 실패: ${error.message} 영어 대본은 유지됩니다. AI 연결 설정에 Ollama API 키를 넣으면 AI로 번역합니다.`); }
+    catch (error) { draft.warnings.push(`번역 요청 실패: ${error.message} 영어 대본은 유지됩니다.`); }
     warnings(); preview();
   }
   $('importExamBtn').addEventListener('click', async () => {
@@ -154,19 +157,19 @@ export function initPastExamImport({ save }) {
         return `<p>${escapeHtml(source.name)}: ${links.filter(([, url]) => url).map(([label, url]) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`).join(' · ')}</p>`;
       }).join('');
       $('importPreview').classList.remove('hidden'); warnings(); preview();
-      status(`대본 ${result.questions.length}문항 인식 · ${result.hasAudio ? '음원 발견' : '음원 없음'} · 번역·전체 음원 준비 중…`);
+      status(`${result.questions.length}문항 · ${result.hasAudio ? '음원 있음' : '음원 없음'} · 번역 중…`);
       await Promise.allSettled([result.questions.length ? translate() : Promise.resolve(), result.hasAudio ? fetchAudio() : Promise.resolve()]);
-      status('미리보기 준비 완료. 대본과 음원을 확인·수정한 뒤 회차를 생성하세요.');
+      status('미리보기 준비 완료.');
     } catch (error) { status(error.message); }
     finally { lock(false); }
   });
   $('importPreviewBtn').addEventListener('click', preview);
   $('importAiRetranslate').addEventListener('click', async () => {
     if (!draft || busy) return;
-    if (!timingConnection().apiKey) { status('AI 연결 설정에 Ollama API 키를 먼저 입력하세요.'); return; }
-    if (parseQuestions($('importScript').value, { allowEnglishOnly: true }).some(q => q.rows.some(row => row.korean)) && !confirm('미리보기의 기존 한글 해석을 Ollama AI 번역으로 바꿀까요? 직접 수정한 해석도 바뀌며, 아직 저장된 회차에는 반영되지 않습니다.')) return;
+    if (!timingConnection().apiKey) { status('번역 설정에 Ollama API 키를 먼저 넣으세요.'); return; }
+    if (parseQuestions($('importScript').value, { allowEnglishOnly: true }).some(q => q.rows.some(row => row.korean)) && !confirm('지금 해석을 모두 AI 번역으로 바꿀까요? 직접 고친 해석도 바뀝니다.')) return;
     lock(true);
-    try { await translate(true); status('AI 번역 작업 완료. 미리보기와 경고를 확인하세요.'); }
+    try { await translate(true); status('AI 번역 작업 완료.'); }
     finally { lock(false); }
   });
   $('importAnalyzeTiming').addEventListener('click', async () => {
@@ -178,8 +181,8 @@ export function initPastExamImport({ save }) {
     try {
       const result = await analyzeAudioTiming({ blob: draft.audioBlob, questions, status: progress, signal: timingController.signal });
       draft.questionTimings = result.timings; draft.timingSignature = signature(questions);
-      $('importTimings').value = timingsText(result.timings); showTimingResult($('importTimingResult'), result, $('importAudio'));
-      progress(result.missing?.length ? `${result.timings.length}문항 제안 완료 · ${result.missing.length}문항은 위치를 찾지 못했습니다. 음원을 들어 직접 입력하세요.` : '자동 타이밍 제안 완료. 음원을 재생해 확인·수정한 뒤 회차를 생성하세요.');
+      $('importTimings').value = timingsText(result.timings); review.render(); showTimingResult($('importTimingResult'), result);
+      progress(result.missing?.length ? `${result.timings.length}문항 제안 · ${result.missing.length}문항은 찾지 못해 비워 두었습니다.` : `${result.timings.length}문항 제안. 들어 보고 고친 뒤 회차를 만드세요.`);
     } catch (error) { progress(error.message); }
     finally { lock(false); timingController = null; $('importCancelTiming').classList.add('hidden'); }
   });
@@ -213,8 +216,8 @@ export function initPastExamImport({ save }) {
       const result = await save({ draft, title, questions, groups: buildGroups(questions) });
       const hasTimings = draft.questionTimings.length > 0;
       audio(null); draft = null; $('importPreview').classList.add('hidden'); $('importWarnings').innerHTML = ''; $('importAudioFile').value = '';
-      status(`회차를 생성했습니다. (${result.id}) ${hasTimings ? '문항별 시작 시간도 저장되었습니다.' : '등록된 회차에서 문항별 시작 시간을 입력하세요.'} 확인 후 ‘표시’를 누르세요.`);
-    } catch (error) { status(`저장 실패: ${error.message} 미리보기 대본·음원을 유지했습니다. 다시 생성 버튼을 눌러 재시도할 수 있습니다.`); }
+      status(`회차를 생성했습니다. 학생에게는 숨김 상태입니다.${hasTimings ? '' : ' 문항 시간이 없습니다.'}`);
+    } catch (error) { status(`저장 실패: ${error.message} 미리보기는 그대로 있으니 다시 누르세요.`); }
     finally { lock(false); }
   });
   window.addEventListener('beforeunload', event => { if (busy || draft) { event.preventDefault(); event.returnValue = ''; } });

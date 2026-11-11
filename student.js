@@ -81,12 +81,12 @@ function roundItems(round){return isExamPrepRound(round)?Array.from({length:6},(
 function itemProgress(round,item){return state.progressMap.get(currentProgressId(round,item.groupIndex,item.sessionIndex));}
 function progressStatus(progress,round){const counts=effectiveCounts(progress,round),required=requiredCounts(round,progress);return counts.listen===required.listen&&counts.record===required.record?"done":counts.listen+counts.record>0?"in-progress":"not-started";}
 function groupButtonContent(round,index,sessionIndex,progress){
-  const counts=effectiveCounts(progress,round),status=progressStatus(progress,round),text=isExamPrepRound(round)?`${sessionIndex+1}번 항목 · ${counts.record}/5${status==="done"?" ✓":""}`:status==="done"?"완료 ✓":status==="not-started"?"시작 전":`듣기 ${counts.listen}/3 · 녹음 ${counts.record}/3`;
+  const counts=effectiveCounts(progress,round),status=progressStatus(progress,round),text=isExamPrepRound(round)?`${sessionIndex+1}번 항목 · 녹음 ${counts.record}/5`:status==="done"?"완료":status==="not-started"?"시작 전":`듣기 ${counts.listen}/3 · 녹음 ${counts.record}/3`;
   return `<span>${escapeHtml(groupLabel(round,index))}</span><span class="student-choice-status">${text}</span>`;
 }
 function renderRoundOptions(){
   const rounds=state.rounds.filter(round=>round.grade===state.grade);
-  $("roundButtons").innerHTML=rounds.length?rounds.map(round=>{const items=roundItems(round),done=items.filter(item=>progressStatus(itemProgress(round,item),round)==="done").length,started=items.some(item=>progressStatus(itemProgress(round,item),round)!=="not-started"),status=items.length&&done===items.length?"done":started?"in-progress":"not-started",text=status==="done"?"완료 ✓":started?`진행 중 · ${done}/${items.length}${isExamPrepRound(round)?"항목":"묶음"} 완료`:"시작 전";return `<button type="button" class="btn group-btn student-set-btn ${status}" data-round="${escapeHtml(round.id)}" aria-pressed="${state.round?.id===round.id}"><span>${isExamPrepRound(round)?"[시험대비] ":""}${escapeHtml(round.title||"이름 없는 회차")}</span><span class="student-choice-status">${text}</span></button>`;}).join(""):`<div class="muted">${state.grade?"이 학년에 등록된 세트가 없습니다.":"학년을 먼저 선택하세요"}</div>`;
+  $("roundButtons").innerHTML=rounds.length?rounds.map(round=>{const items=roundItems(round),done=items.filter(item=>progressStatus(itemProgress(round,item),round)==="done").length,started=items.some(item=>progressStatus(itemProgress(round,item),round)!=="not-started"),status=items.length&&done===items.length?"done":started?"in-progress":"not-started",text=status==="done"?"완료":started?`${done}/${items.length} 완료`:"시작 전";return `<button type="button" class="btn group-btn student-set-btn ${status}" data-round="${escapeHtml(round.id)}" aria-pressed="${state.round?.id===round.id}"><span>${isExamPrepRound(round)?'<span class="tag">시험대비</span>':""}${escapeHtml(round.title||"이름 없는 회차")}</span><span class="student-choice-status">${text}</span></button>`;}).join(""):`<div class="muted">${state.grade?"이 학년에 등록된 세트가 없습니다.":"학년을 먼저 선택하세요"}</div>`;
   $("roundButtons").querySelectorAll("[data-round]").forEach(button=>{button.disabled=state.busy;button.addEventListener("click",()=>selectRound(button.dataset.round));});
 }
 function resumableLocalProgress(round){
@@ -101,7 +101,7 @@ async function loadLatestProgress(){
   state.resumeTarget=null;$("resumePracticeBtn").classList.add("hidden");if(!list.length){$("currentProgressCard").classList.add("hidden");return;}
   const progress=list[0],round=state.rounds.find(item=>item.id===progress.roundId),counts=effectiveCounts(progress,round),required=requiredCounts(round,progress),isExam=isExamPrepRound(round),items=roundItems(round),latest=items.find(item=>item.groupIndex===progress.groupIndex&&item.sessionIndex===(Number.isInteger(progress.sessionIndex)?progress.sessionIndex:null)),target=latest&&progressStatus(progress,round)!=="done"?latest:items.find(item=>progressStatus(itemProgress(round,item),round)!=="done");
   $("currentProgressCard").classList.remove("hidden");$("currentProgressStatus").textContent=!target?"회차 완료":isExam?`${Number(progress.sessionIndex)+1}/6번 항목`:counts.listen===required.listen&&counts.record===required.record?"완료":`${counts.listen+counts.record}/${required.total}`;
-  $("currentProgressText").innerHTML=`<b>${escapeHtml(round.title||progress.roundTitle||"회차")}</b> · ${escapeHtml(progress.groupLabel||`묶음 ${Number(progress.groupIndex)+1}`)}${isExam?` · ${Number(progress.sessionIndex)+1}번 항목`:""}<br><span class="muted">${!target?"이 회차를 모두 완료했습니다.":isExam?`시험대비 녹음 ${counts.record}/5`:`음원 ${counts.listen}/3 · 녹음 ${counts.record}/3 · 음원 재생 누적 ${fmtSec(progress.totalListenSec)}`}</span>`;
+  $("currentProgressText").innerHTML=`<b>${escapeHtml(round.title||progress.roundTitle||"회차")}</b> · ${escapeHtml(progress.groupLabel||`묶음 ${Number(progress.groupIndex)+1}`)}${isExam?` · ${Number(progress.sessionIndex)+1}번 항목`:""}<br><span class="muted">${!target?"이 회차를 모두 마쳤습니다.":isExam?`녹음 ${counts.record}/5`:`듣기 ${counts.listen}/3 · 녹음 ${counts.record}/3`}</span>`;
   if(target){state.resumeTarget={grade:round.grade,roundId:round.id,...target};$("resumePracticeBtn").classList.remove("hidden");}
 }
 async function resumePractice(){
@@ -119,7 +119,7 @@ async function selectRound(roundId){
   await stopAllMedia();state.round=state.rounds.find(round=>round.id===roundId&&round.grade===state.grade)||null;state.groupIndex=null;state.progress=null;state.sessionIndex=null;renderRoundOptions();
   $("practiceSection").classList.add("hidden");$("floatingAudio").classList.add("hidden");if(!state.round){$("groupSection").classList.add("hidden");return;}
   const isExam=isExamPrepRound(state.round),sessions=isExam?loadExamPrepProgress(state.round):null;
-  $("groupHeading").textContent=isExam?"3. 시험대비 항목 선택하기":"3. 문제 묶음 선택하기";$("groupScheduleNotice").classList.toggle("hidden",!isExam);if(isExam)$("groupScheduleNotice").textContent="1 → 2 → 3 → 1 → 2 → 3 순서로 표시됩니다. 원하는 항목을 자유롭게 선택하세요.";
+  $("groupHeading").textContent=isExam?"항목":"묶음";$("groupScheduleNotice").classList.toggle("hidden",!isExam);if(isExam)$("groupScheduleNotice").textContent="1 → 2 → 3 → 1 → 2 → 3 순서입니다. 아무 항목이나 고르세요.";
   $("groupButtons").innerHTML=roundItems(state.round).map(item=>{const progress=isExam?sessions.get(item.sessionIndex):itemProgress(state.round,item);return `<button type="button" class="btn group-btn ${progressStatus(progress,state.round)}" data-group="${item.groupIndex}"${isExam?` data-session="${item.sessionIndex}"`:""}>${groupButtonContent(state.round,item.groupIndex,item.sessionIndex,progress)}</button>`;}).join("");$("groupSection").classList.remove("hidden");
   $("groupButtons").querySelectorAll("[data-group]").forEach(button=>button.addEventListener("click",()=>openGroup(Number(button.dataset.group),button.hasAttribute("data-session")?Number(button.dataset.session):null)));
 }
@@ -134,7 +134,7 @@ async function openGroup(index,sessionIndex=null){
 }
 function questionRows(question){if(Array.isArray(question?.rows)&&question.rows.length)return question.rows;return String(question?.text||"").split("\n").filter(Boolean).map(line=>({english:line,korean:""}));}
 function renderScript(){
-  $("scriptNumber").textContent=`${groupLabel(state.round,state.groupIndex)} 전체 대본`;
+  $("scriptNumber").textContent=`${groupLabel(state.round,state.groupIndex)} 대본`;
   $("scriptText").innerHTML=`<div class="group-script-list">${state.groupQuestions.map(question=>{const displayNumber=isExamPrepRound(state.round)?question.displayNumber:question.number,title=displayNumber!==null&&displayNumber!==undefined?`<div class="question-script-title">${escapeHtml(displayNumber)}번</div>`:"";return `<section class="question-script">${title}<div class="bilingual-table" role="table" aria-label="${escapeHtml(groupLabel(state.round,state.groupIndex))} 영어와 한글 대본"><div class="bilingual-head english-col" role="columnheader">영어</div><div class="bilingual-head korean-col" role="columnheader">한글</div>${questionRows(question).map(row=>`<div class="bilingual-cell english-col ${state.hideEnglish?"masked":""}" role="cell"><span>${escapeHtml(row.english)}</span></div><div class="bilingual-cell korean-col ${state.hideKorean?"masked":""}" role="cell"><span>${escapeHtml(row.korean)}</span></div>`).join("")}</div></section>`;}).join("")}</div>`;
   $("toggleEnglish").textContent=state.hideEnglish?"영어 보이기":"영어 가리기";$("toggleEnglish").setAttribute("aria-pressed",String(state.hideEnglish));
   $("toggleKorean").textContent=state.hideKorean?"한글 보이기":"한글 가리기";$("toggleKorean").setAttribute("aria-pressed",String(state.hideKorean));
@@ -143,18 +143,18 @@ function renderProgress(){
   const counts=effectiveCounts(state.progress),required=requiredCounts(),readNo=currentReadNo(),currentMode=mode(),isExam=isExamPrepRound(state.round);
   const questionCount=state.groupQuestions.length;
   $("readSteps").style.setProperty("--read-step-count",String(required.total));
-  $("readSteps").innerHTML=Array.from({length:required.total},(_,index)=>{const step=index+1,type=step<=required.listen?"listen":"record",done=step<=counts.listen||(step>required.listen&&step<=required.listen+counts.record);return `<div class="read-step ${type} ${done?"done":""} ${step===readNo?"active":""}">${step}회<br>${type==="listen"?"듣기":"녹음"}${done?" ✓":""}</div>`;}).join("");
+  $("readSteps").innerHTML=Array.from({length:required.total},(_,index)=>{const step=index+1,type=step<=required.listen?"listen":"record",done=step<=counts.listen||(step>required.listen&&step<=required.listen+counts.record);return `<div class="read-step ${type} ${done?"done":""} ${step===readNo?"active":""}">${type==="listen"?`듣기 ${step}`:`녹음 ${step-required.listen}`}</div>`;}).join("");
   if(currentMode==="done"){
-    $("readStatus").textContent=isExam?`이 ${groupLabel(state.round,state.groupIndex)} 항목을 5회 모두 녹음했습니다.`:`이 ${questionCount}문제 묶음의 필수 6회를 모두 완료했습니다.`;$("readModePill").textContent="완료";$("readModePill").className="status-pill success";
+    $("readStatus").textContent=isExam?"이 항목의 녹음 5회를 마쳤습니다.":"이 묶음의 듣기 3회와 녹음 3회를 마쳤습니다.";$("readModePill").textContent="완료";$("readModePill").className="status-pill success";
     $("listenInfo").classList.add("hidden");$("recordInfo").classList.add("hidden");$("floatingAudio").classList.add("hidden");
   }else if(currentMode==="listen"){
-    $("readStatus").textContent=`${readNo}회 듣기 · 묶음 전체 음원을 들으며 따라 읽기`;$("readModePill").textContent=`듣기 ${counts.listen}/3`;$("readModePill").className="status-pill";
+    $("readStatus").textContent=`듣기 ${readNo}회째 · 음원을 들으며 따라 읽으세요.`;$("readModePill").textContent=`듣기 ${counts.listen}/3`;$("readModePill").className="status-pill";
     $("listenInfo").classList.remove("hidden");$("recordInfo").classList.add("hidden");if(audio.src)$("floatingAudio").classList.remove("hidden");
   }else{
-    $("readStatus").textContent=isExam?`${readNo}회 녹음 · ${groupLabel(state.round,state.groupIndex)} 내용 전체 읽기`:`${readNo}회 녹음 · ${questionCount}문제를 1번부터 끝까지 순서대로 읽기`;$("readModePill").textContent=`녹음 ${counts.record}/${required.record}`;$("readModePill").className="status-pill warn";
+    $("readStatus").textContent=isExam?`녹음 ${counts.record+1}회째 · 전체를 소리 내어 읽으세요.`:`녹음 ${counts.record+1}회째 · ${questionCount}문제를 처음부터 끝까지 읽으세요.`;$("readModePill").textContent=`녹음 ${counts.record}/${required.record}`;$("readModePill").className="status-pill warn";
     $("listenInfo").classList.add("hidden");$("recordInfo").classList.remove("hidden");$("floatingAudio").classList.add("hidden");
   }
-  $("recordGuide").textContent=isExam?`녹음 버튼을 누르고 ${groupLabel(state.round,state.groupIndex)} 내용 전체를 순서대로 읽은 뒤 정지하세요. 이 항목을 총 5회 반복합니다.`:"녹음 버튼을 한 번 누른 뒤 화면의 문제를 순서대로 모두 읽고 정지하세요. 한 번의 녹음은 파일 하나로 저장됩니다.";
+  $("recordGuide").textContent=isExam?"녹음을 누르고 전체를 읽은 뒤 정지하세요. 5회 반복합니다.":"녹음을 누르고 처음부터 끝까지 읽은 뒤 정지하세요.";
 }
 
 function hasSegmentValue(value){return value!==""&&value!==null&&value!==undefined&&Number.isFinite(Number(value));}
@@ -249,14 +249,14 @@ async function startRecording(){
   try{
     session=await createRecorderSession();session.snapshot=learningSnapshot(currentReadNo());session.snapshot.startedAtMs=Date.now();state.recording=session;
     session.recorder.ondataavailable=event=>{if(event.data?.size)session.chunks.push(event.data);};session.recorder.onerror=()=>failActiveRecording(session,"녹음 중 문제가 발생했습니다. 마이크 권한과 다른 앱의 마이크 사용 여부를 확인한 뒤 다시 시도해 주세요.");session.recorder.onstop=()=>finishRecording(session);
-    session.stream.getAudioTracks().forEach(track=>track.addEventListener("ended",()=>{if(!session.intentionalTrackStop)failActiveRecording(session,"마이크 연결이 중간에 끊겼습니다. 진행 상황은 올라가지 않았습니다. 마이크 상태를 확인한 뒤 다시 시도해 주세요.");}));
-    session.startedAtPerf=performance.now();session.recorder.start(1000);$("recordBtn").textContent="정지";$("recordBtn").classList.add("recording");$("recordStatus").textContent=`${session.snapshot.questionRange} 전체를 순서대로 읽고 정지하세요.`;
+    session.stream.getAudioTracks().forEach(track=>track.addEventListener("ended",()=>{if(!session.intentionalTrackStop)failActiveRecording(session,"마이크 연결이 끊겨 녹음이 반영되지 않았습니다. 다시 녹음하세요.");}));
+    session.startedAtPerf=performance.now();session.recorder.start(1000);$("recordBtn").textContent="정지";$("recordBtn").classList.add("recording");$("recordStatus").textContent="녹음 중";
     state.recordTimerId=setInterval(()=>$("recordTimer").textContent=fmtClock((performance.now()-session.startedAtPerf)/1000),250);
-    if(document.hidden)failActiveRecording(session,"녹음 중 화면을 벗어나 녹음이 중단되었습니다. 진행 상황은 올라가지 않았습니다. 다시 녹음해 주세요.");
-  }catch(error){console.error("녹음 시작 실패",error);if(session)stopTracks(session);resetRecordUi("녹음 버튼을 누르면 시작합니다.");alert(error?.name==="UnsupportedError"?"이 브라우저에서는 웹 녹음을 지원하지 않습니다. Safari 또는 Chrome을 최신 버전으로 업데이트해 주세요.":explainMicrophoneError(error));}
+    if(document.hidden)failActiveRecording(session,"녹음 중 화면을 벗어나 반영되지 않았습니다. 다시 녹음하세요.");
+  }catch(error){console.error("녹음 시작 실패",error);if(session)stopTracks(session);resetRecordUi("");alert(error?.name==="UnsupportedError"?"이 브라우저는 녹음을 지원하지 않습니다. 최신 Safari나 Chrome을 쓰세요.":explainMicrophoneError(error));}
   finally{state.startingRecorder=false;if(state.recording)$("recordBtn").disabled=false;}
 }
-function stopRecording(){const session=state.recording;if(!session||session.recorder.state==="inactive")return;session.manualStop=true;try{session.recorder.stop();}catch{failActiveRecording(session,"녹음을 정상적으로 종료하지 못했습니다. 진행 상황은 올라가지 않았습니다. 다시 시도해 주세요.");}}
+function stopRecording(){const session=state.recording;if(!session||session.recorder.state==="inactive")return;session.manualStop=true;try{session.recorder.stop();}catch{failActiveRecording(session,"녹음을 끝내지 못해 반영되지 않았습니다. 다시 녹음하세요.");}}
 function failActiveRecording(session,message){
   if(!session||session.failed)return;session.failed=true;clearInterval(state.recordTimerId);state.recordTimerId=null;$("recordStatus").textContent=message;
   if(session.recorder?.state!=="inactive"){try{session.recorder.stop();}catch{/* onstop 정리 */}}
@@ -264,14 +264,14 @@ function failActiveRecording(session,message){
 }
 async function finishRecording(session){
   clearInterval(state.recordTimerId);state.recordTimerId=null;const duration=Math.max(0,(performance.now()-session.startedAtPerf)/1000);stopTracks(session);if(state.recording===session)state.recording=null;
-  if(session.failed||!session.manualStop){resetRecordUi(session.failed?$("recordStatus").textContent:"녹음이 예상보다 일찍 종료되었습니다. 진행 상황은 올라가지 않았습니다. 다시 시도해 주세요.");return;}
-  const minimum=minimumRecordingSec();if(duration<minimum){resetRecordUi(`녹음 시간이 너무 짧습니다. ${session.snapshot.questionRange} 문제를 모두 읽은 뒤 녹음을 종료해 주세요. (최소 약 ${minimum}초)`);return;}
-  const mimeType=session.recorder.mimeType||session.chunks[0]?.type||"audio/webm",blob=new Blob(session.chunks,{type:mimeType});if(!blob.size){resetRecordUi("녹음 파일을 만들지 못했습니다. 진행 상황은 올라가지 않았습니다. 다시 시도해 주세요.");return;}
+  if(session.failed||!session.manualStop){resetRecordUi(session.failed?$("recordStatus").textContent:"녹음이 중간에 끊겨 반영되지 않았습니다. 다시 녹음하세요.");return;}
+  const minimum=minimumRecordingSec();if(duration<minimum){resetRecordUi(`너무 짧습니다. ${session.snapshot.questionRange}을 모두 읽고 정지하세요. (최소 ${minimum}초)`);return;}
+  const mimeType=session.recorder.mimeType||session.chunks[0]?.type||"audio/webm",blob=new Blob(session.chunks,{type:mimeType});if(!blob.size){resetRecordUi("녹음 파일이 비어 반영되지 않았습니다. 다시 녹음하세요.");return;}
   state.pendingRecording={blob,mimeType,duration,snapshot:session.snapshot,submissionId:`record-${uniqueId()}`};await uploadPendingRecording();
 }
 function recordingExtension(mimeType){return mimeType.includes("mp4")?"m4a":mimeType.includes("ogg")?"ogg":"webm";}
 async function uploadPendingRecording(){
-  const pending=state.pendingRecording;if(!pending||state.busy)return;setBusy(true);$("recordBtn").textContent="저장 중";$("recordStatus").textContent="녹음을 저장하고 있습니다...";$("retrySavePanel").classList.add("hidden");
+  const pending=state.pendingRecording;if(!pending||state.busy)return;setBusy(true);$("recordBtn").textContent="저장 중";$("recordStatus").textContent="저장 중";$("retrySavePanel").classList.add("hidden");
   const {snapshot}=pending,path=`recordings/${safePathPart(snapshot.studentNo)}/${safePathPart(snapshot.roundId)}/g${snapshot.groupIndex+1}/${safePathPart(pending.submissionId)}.${recordingExtension(pending.mimeType)}`;
   try{
     const storageRef=ref(storage,path);await uploadBytes(storageRef,pending.blob,{contentType:pending.mimeType});const recordingUrl=await getDownloadURL(storageRef);
@@ -298,7 +298,7 @@ async function toggleDeviceTest(){
   try{
     session=await createRecorderSession();state.testRecording=session;session.recorder.ondataavailable=event=>{if(event.data?.size)session.chunks.push(event.data);};session.recorder.onerror=()=>failDeviceTest(session,"테스트 녹음 중 문제가 생겼습니다. 마이크 설정을 확인해 주세요.");session.recorder.onstop=()=>finishDeviceTest(session);
     session.stream.getAudioTracks().forEach(track=>track.addEventListener("ended",()=>{if(!session.intentionalTrackStop)failDeviceTest(session,"테스트 중 마이크 연결이 끊겼습니다. 기기 설정을 확인해 주세요.");}));session.startedAtPerf=performance.now();session.recorder.start(500);
-    $("deviceTestBtn").textContent="테스트 녹음 정지";$("deviceTestStatus").textContent="짧게 말한 뒤 정지 버튼을 누르세요.";state.testTimerId=setInterval(()=>$("deviceTestTimer").textContent=fmtClock((performance.now()-session.startedAtPerf)/1000),250);
+    $("deviceTestBtn").textContent="테스트 녹음 정지";$("deviceTestStatus").textContent="짧게 말한 뒤 정지하세요.";state.testTimerId=setInterval(()=>$("deviceTestTimer").textContent=fmtClock((performance.now()-session.startedAtPerf)/1000),250);
   }catch(error){console.error("기기 테스트 시작 실패",error);if(session)stopTracks(session);$("deviceTestStatus").textContent=error?.name==="UnsupportedError"?"이 브라우저는 녹음 기능을 지원하지 않습니다. 최신 Safari 또는 Chrome에서 시도해 주세요.":explainMicrophoneError(error);}
 }
 function failDeviceTest(session,message){if(!session||session.failed)return;session.failed=true;$("deviceTestStatus").textContent=message;if(session.recorder?.state!=="inactive"){try{session.recorder.stop();}catch{/* finish에서 정리 */}}else finishDeviceTest(session);}
@@ -306,7 +306,7 @@ function finishDeviceTest(session){
   clearInterval(state.testTimerId);state.testTimerId=null;stopTracks(session);if(state.testRecording===session)state.testRecording=null;$("deviceTestBtn").textContent="테스트 녹음 시작";$("deviceTestTimer").textContent="00:00";
   if(session.failed||!session.manualStop){if(!session.failed)$("deviceTestStatus").textContent="테스트 녹음이 예상보다 일찍 끝났습니다. 다시 시도해 주세요.";return;}
   const mimeType=session.recorder.mimeType||session.chunks[0]?.type||"audio/webm",blob=new Blob(session.chunks,{type:mimeType});if(!blob.size){$("deviceTestStatus").textContent="녹음된 소리가 없습니다. 마이크 권한을 확인하고 다시 시도해 주세요.";return;}
-  if(state.testAudioUrl)URL.revokeObjectURL(state.testAudioUrl);state.testAudioUrl=URL.createObjectURL(blob);$("deviceTestAudio").src=state.testAudioUrl;$("deviceTestAudio").classList.remove("hidden");$("deviceTestStatus").textContent="이 휴대폰에서 녹음 기능을 정상적으로 사용할 수 있습니다. 아래 재생 버튼으로 목소리를 확인하세요.";
+  if(state.testAudioUrl)URL.revokeObjectURL(state.testAudioUrl);state.testAudioUrl=URL.createObjectURL(blob);$("deviceTestAudio").src=state.testAudioUrl;$("deviceTestAudio").classList.remove("hidden");$("deviceTestStatus").textContent="녹음됩니다. 재생해서 목소리를 확인하세요.";
 }
 async function stopAllMedia(){
   trackListenedTime();updatePlayedTime();saveListenResume();state.audioProgressId="";if(!audio.paused)audio.pause();$("playPause").textContent="재생";
@@ -324,7 +324,7 @@ $("speedSelect").addEventListener("change",event=>{audio.playbackRate=Number(eve
 audio.addEventListener("play",()=>{state.lastPlayTick=performance.now();state.lastMediaTime=audio.currentTime;});audio.addEventListener("pause",()=>{updatePlayedTime();state.lastPlayTick=0;saveListenResume();});
 audio.addEventListener("seeking",()=>{state.seeking=true;state.lastMediaTime=null;});audio.addEventListener("seeked",()=>{state.seeking=false;state.lastMediaTime=audio.currentTime;renderListenPercentage();});
 audio.addEventListener("timeupdate",()=>{trackListenedTime();updatePlayedTime();if(!audio.paused&&Date.now()-state.lastResumeSave>=5000)saveListenResume();const {end}=getSegmentBounds();if(end&&audio.currentTime>=end-.08&&!state.segmentEnded)completeListen();});audio.addEventListener("ended",()=>{if(!state.segmentEnded)completeListen();});
-function leavePracticePage(){trackListenedTime();updatePlayedTime();saveListenResume();if(!audio.paused)audio.pause();$("playPause").textContent="재생";const session=state.recording;if(session&&!session.manualStop&&session.recorder?.state==="recording")failActiveRecording(session,"녹음 중 화면을 벗어나 녹음이 중단되었습니다. 진행 상황은 올라가지 않았습니다. 다시 녹음해 주세요.");}
+function leavePracticePage(){trackListenedTime();updatePlayedTime();saveListenResume();if(!audio.paused)audio.pause();$("playPause").textContent="재생";const session=state.recording;if(session&&!session.manualStop&&session.recorder?.state==="recording")failActiveRecording(session,"녹음 중 화면을 벗어나 반영되지 않았습니다. 다시 녹음하세요.");}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)leavePracticePage();});window.addEventListener("pagehide",leavePracticePage);
 window.addEventListener("beforeunload",event=>{if(state.busy||state.pendingRecording||state.recording){event.preventDefault();event.returnValue="";}});
 window.addEventListener("unload",()=>{stopTracks(state.recording);stopTracks(state.testRecording);if(state.testAudioUrl)URL.revokeObjectURL(state.testAudioUrl);});
