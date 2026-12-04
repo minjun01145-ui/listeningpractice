@@ -5,6 +5,8 @@ import { getQuestionGroupLabel, getQuestionGroupRanges } from "./question-groups
 
 const $ = id => document.getElementById(id);
 const audio = $("practiceAudio");
+// 한 번의 듣기로 인정하려면 묶음 길이의 이 비율 이상을 실제로 들어야 한다.
+const LISTEN_PASS_RATIO = 0.5;
 const state = {
   student:null, grade:"", rounds:[], round:null, groupIndex:null, groupQuestions:[], progress:null, sessionIndex:null, progressMap:new Map(), resumeTarget:null,
   hideEnglish:false, hideKorean:false, activePlayedSec:0, lastPlayTick:0, listenedBuckets:new Set(), lastMediaTime:null, mediaTracked:false, seeking:false, lastResumeSave:0, audioProgressId:"",
@@ -173,7 +175,7 @@ function listenResumeKey(){return state.audioProgressId?`elistening:resume:${sta
 function segmentLength(){const {start,end}=getSegmentBounds(),finish=end??audio.duration;return Number.isFinite(finish)&&finish>start?finish-start:null;}
 function listenedMediaSec(){const length=segmentLength(),covered=state.listenedBuckets.size*.5,seconds=covered+(!Number.isFinite(audio.duration)&&!state.mediaTracked?state.activePlayedSec*audio.playbackRate:0);return length?Math.min(length,seconds):seconds;}
 function validListenBuckets(buckets,length=null){return Array.isArray(buckets)&&buckets.every(bucket=>Number.isSafeInteger(bucket)&&bucket>=0&&(!length||bucket*.5<length));}
-function renderListenPercentage(){const length=segmentLength();$("listenPercentage").textContent=length?`이번 듣기 ${Math.min(100,Math.floor(listenedMediaSec()/length*100))}%`:"이번 듣기 —";}
+function renderListenPercentage(){const length=segmentLength();$("listenPercentage").textContent=length?`이번 듣기 ${Math.min(100,Math.floor(listenedMediaSec()/length*100))}% · ${Math.round(LISTEN_PASS_RATIO*100)}%부터 인정`:"이번 듣기 —";}
 function clearListenResume(){const key=listenResumeKey();if(key)writeLocal(key,null);$("listenResumePanel").classList.add("hidden");}
 function saveListenResume(){
   if(!state.audioProgressId||!state.progress||mode()!=="listen"||state.completingListen||state.segmentEnded)return;
@@ -221,7 +223,7 @@ function learningSnapshot(readNo){
 async function completeListen(){
   if(mode()!=="listen"||state.completingListen||state.segmentEnded)return;state.completingListen=true;trackListenedTime();updatePlayedTime();audio.pause();$("playPause").textContent="재생";
   const duration=Math.max(0,state.activePlayedSec),length=segmentLength(),listened=listenedMediaSec(),percentage=length?Math.min(100,Math.floor(listened/length*100)):100;clearListenResume();state.lastPlayTick=0;state.segmentEnded=true;
-  if(length&&listened<length*.9){restartListen();$("listenMessage").textContent=`끝까지 듣지 않아 이번 듣기는 횟수에 들어가지 않았습니다. (들은 부분 ${percentage}%)`;$("listenMessage").classList.remove("hidden");state.completingListen=false;return;}
+  if(length&&listened<length*LISTEN_PASS_RATIO){restartListen();$("listenMessage").textContent=`묶음의 절반 이상을 듣지 않아 이번 듣기는 횟수에 들어가지 않았습니다. (들은 부분 ${percentage}%)`;$("listenMessage").classList.remove("hidden");state.completingListen=false;return;}
   const snapshot=learningSnapshot(currentReadNo()),attemptId=`listen-${uniqueId()}`;
   try{
     const result=await runTransaction(db,async transaction=>{
@@ -323,7 +325,7 @@ $("forward3").addEventListener("click",()=>{if(isInteractionLocked()||mode()!=="
 $("speedSelect").addEventListener("change",event=>{audio.playbackRate=Number(event.target.value);});$("recordBtn").addEventListener("click",()=>state.recording?stopRecording():startRecording());$("retrySaveBtn").addEventListener("click",uploadPendingRecording);$("deviceTestBtn").addEventListener("click",toggleDeviceTest);
 audio.addEventListener("play",()=>{state.lastPlayTick=performance.now();state.lastMediaTime=audio.currentTime;});audio.addEventListener("pause",()=>{updatePlayedTime();state.lastPlayTick=0;saveListenResume();});
 audio.addEventListener("seeking",()=>{state.seeking=true;state.lastMediaTime=null;});audio.addEventListener("seeked",()=>{state.seeking=false;state.lastMediaTime=audio.currentTime;renderListenPercentage();});
-audio.addEventListener("timeupdate",()=>{trackListenedTime();updatePlayedTime();if(!audio.paused&&Date.now()-state.lastResumeSave>=5000)saveListenResume();const {end}=getSegmentBounds();if(end&&audio.currentTime>=end-.08&&!state.segmentEnded)completeListen();});audio.addEventListener("ended",()=>{if(!state.segmentEnded)completeListen();});
+audio.addEventListener("timeupdate",()=>{trackListenedTime();updatePlayedTime();if(!audio.paused&&Date.now()-state.lastResumeSave>=5000)saveListenResume();const {end}=getSegmentBounds();if(end&&audio.currentTime>=end-.08&&!state.segmentEnded)completeListen();else{const length=segmentLength();if(length&&!state.segmentEnded&&listenedMediaSec()>=length*LISTEN_PASS_RATIO)completeListen();}});audio.addEventListener("ended",()=>{if(!state.segmentEnded)completeListen();});
 function leavePracticePage(){trackListenedTime();updatePlayedTime();saveListenResume();if(!audio.paused)audio.pause();$("playPause").textContent="재생";const session=state.recording;if(session&&!session.manualStop&&session.recorder?.state==="recording")failActiveRecording(session,"녹음 중 화면을 벗어나 반영되지 않았습니다. 다시 녹음하세요.");}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)leavePracticePage();});window.addEventListener("pagehide",leavePracticePage);
 window.addEventListener("beforeunload",event=>{if(state.busy||state.pendingRecording||state.recording){event.preventDefault();event.returnValue="";}});
