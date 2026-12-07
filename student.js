@@ -10,7 +10,7 @@ const LISTEN_PASS_RATIO = 0.5;
 const state = {
   student:null, grade:"", rounds:[], round:null, groupIndex:null, groupQuestions:[], progress:null, sessionIndex:null, progressMap:new Map(), resumeTarget:null,
   hideEnglish:false, hideKorean:false, activePlayedSec:0, lastPlayTick:0, listenedBuckets:new Set(), lastMediaTime:null, mediaTracked:false, seeking:false, lastResumeSave:0, audioProgressId:"",
-  segmentEnded:false, completingListen:false, recording:null, pendingRecording:null,
+  segmentEnded:false, completingListen:false, finishingPass:false, passCreditedAt:null, creditRetryAt:0, recording:null, pendingRecording:null,
   recordTimerId:null, testRecording:null, testTimerId:null, testAudioUrl:"", busy:false, startingRecorder:false
 };
 
@@ -152,6 +152,9 @@ function renderProgress(){
   }else if(currentMode==="listen"){
     $("readStatus").textContent=`듣기 ${readNo}회째 · 음원을 들으며 따라 읽으세요.`;$("readModePill").textContent=`듣기 ${counts.listen}/3`;$("readModePill").className="status-pill";
     $("listenInfo").classList.remove("hidden");$("recordInfo").classList.add("hidden");if(audio.src)$("floatingAudio").classList.remove("hidden");
+  }else if(listenPassActive()){
+    $("readStatus").textContent="듣기 3회를 모두 인정받았습니다. 재생이 끝나면 녹음이 시작됩니다.";$("readModePill").textContent="듣기 완료";$("readModePill").className="status-pill success";
+    $("listenInfo").classList.remove("hidden");$("recordInfo").classList.add("hidden");$("floatingAudio").classList.toggle("hidden",!audio.src);
   }else{
     $("readStatus").textContent=isExam?`녹음 ${counts.record+1}회째 · 전체를 소리 내어 읽으세요.`:`녹음 ${counts.record+1}회째 · ${questionCount}문제를 처음부터 끝까지 읽으세요.`;$("readModePill").textContent=`녹음 ${counts.record}/${required.record}`;$("readModePill").className="status-pill warn";
     $("listenInfo").classList.add("hidden");$("recordInfo").classList.remove("hidden");$("floatingAudio").classList.add("hidden");
@@ -175,10 +178,16 @@ function listenResumeKey(){return state.audioProgressId?`elistening:resume:${sta
 function segmentLength(){const {start,end}=getSegmentBounds(),finish=end??audio.duration;return Number.isFinite(finish)&&finish>start?finish-start:null;}
 function listenedMediaSec(){const length=segmentLength(),covered=state.listenedBuckets.size*.5,seconds=covered+(!Number.isFinite(audio.duration)&&!state.mediaTracked?state.activePlayedSec*audio.playbackRate:0);return length?Math.min(length,seconds):seconds;}
 function validListenBuckets(buckets,length=null){return Array.isArray(buckets)&&buckets.every(bucket=>Number.isSafeInteger(bucket)&&bucket>=0&&(!length||bucket*.5<length));}
-function renderListenPercentage(){const length=segmentLength();$("listenPercentage").textContent=length?`이번 듣기 ${Math.min(100,Math.floor(listenedMediaSec()/length*100))}% · ${Math.round(LISTEN_PASS_RATIO*100)}%부터 인정`:"이번 듣기 —";}
+function passCredited(){return state.passCreditedAt!==null;}
+function listenPassActive(){return passCredited()&&!state.segmentEnded&&mode()==="record";}
+function listenPercentage(){const length=segmentLength();return length?Math.min(100,Math.floor(listenedMediaSec()/length*100)):100;}
+function renderListenPercentage(){const length=segmentLength();$("listenPercentage").textContent=length?(passCredited()?"이번 듣기 인정 · 끝까지 들어도 됩니다":`이번 듣기 ${listenPercentage()}% · ${Math.round(LISTEN_PASS_RATIO*100)}%부터 인정`):"이번 듣기 —";}
+function showListenStatus(text){$("listenStatus").textContent=text;$("listenStatus").classList.remove("hidden");}
+function hideListenStatus(){$("listenStatus").classList.add("hidden");}
+
 function clearListenResume(){const key=listenResumeKey();if(key)writeLocal(key,null);$("listenResumePanel").classList.add("hidden");}
 function saveListenResume(){
-  if(!state.audioProgressId||!state.progress||mode()!=="listen"||state.completingListen||state.segmentEnded)return;
+  if(!state.audioProgressId||!state.progress||mode()!=="listen"||state.completingListen||state.segmentEnded||passCredited())return;
   const {start,end}=getSegmentBounds(),finish=end??audio.duration,position=audio.currentTime;if(!Number.isFinite(position)||position<=start||(Number.isFinite(finish)&&position>=finish))return;
   writeLocal(listenResumeKey(),JSON.stringify({position,buckets:[...state.listenedBuckets],savedAt:Date.now(),...(!Number.isFinite(audio.duration)&&!state.mediaTracked?{fallbackPlayedSec:state.activePlayedSec}:{})}));state.lastResumeSave=Date.now();
 }
@@ -190,7 +199,7 @@ function restoreListenResume(){
 }
 function seekAudio(position){state.lastMediaTime=null;state.seeking=true;audio.currentTime=position;}
 function restartListen(){
-  clearListenResume();state.listenedBuckets.clear();state.mediaTracked=false;state.activePlayedSec=0;state.lastPlayTick=audio.paused?0:performance.now();state.segmentEnded=false;state.lastResumeSave=Date.now();seekAudio(getSegmentBounds().start);renderListenPercentage();
+  clearListenResume();state.listenedBuckets.clear();state.mediaTracked=false;state.activePlayedSec=0;state.lastPlayTick=audio.paused?0:performance.now();state.segmentEnded=false;state.passCreditedAt=null;state.lastResumeSave=Date.now();seekAudio(getSegmentBounds().start);renderListenPercentage();hideListenStatus();
 }
 function trackListenedTime(){
   if(!state.audioProgressId||mode()!=="listen"||audio.paused||audio.seeking||state.seeking)return;
@@ -200,7 +209,7 @@ function trackListenedTime(){
 }
 function cacheCurrentProgress(){const id=currentProgressId(state.round,state.groupIndex,state.sessionIndex);state.progress.updatedAt={seconds:Date.now()/1000};state.progressMap.set(id,{...state.progress,id});renderRoundOptions();updateCurrentGroupButton();}
 function configureAudio(){
-  state.audioProgressId="";audio.onloadedmetadata=null;audio.pause();audio.removeAttribute("src");audio.load();state.activePlayedSec=0;state.lastPlayTick=0;state.listenedBuckets.clear();state.lastMediaTime=null;state.mediaTracked=false;state.seeking=false;state.segmentEnded=false;state.lastResumeSave=Date.now();$("listenMessage").textContent="";$("listenMessage").classList.add("hidden");$("listenResumePanel").classList.add("hidden");renderListenPercentage();
+  state.audioProgressId="";audio.onloadedmetadata=null;audio.pause();audio.removeAttribute("src");audio.load();state.activePlayedSec=0;state.lastPlayTick=0;state.listenedBuckets.clear();state.lastMediaTime=null;state.mediaTracked=false;state.seeking=false;state.segmentEnded=false;state.passCreditedAt=null;state.lastResumeSave=Date.now();$("listenMessage").textContent="";$("listenMessage").classList.add("hidden");$("listenResumePanel").classList.add("hidden");renderListenPercentage();hideListenStatus();
   if(isExamPrepRound(state.round)){$("noAudioNotice").classList.add("hidden");$("floatingAudio").classList.add("hidden");return;}
   const group=state.round?.groups?.[state.groupIndex]||{},url=group.audioUrl||state.round?.wholeAudioUrl;
   if(!url){$("noAudioNotice").classList.remove("hidden");$("floatingAudio").classList.add("hidden");return;}
@@ -210,8 +219,8 @@ function configureAudio(){
 }
 function updatePlayedTime(){if(state.lastPlayTick){const now=performance.now();state.activePlayedSec+=Math.max(0,(now-state.lastPlayTick)/1000);state.lastPlayTick=audio.paused?0:now;}}
 async function toggleAudio(){
-  if(mode()!=="listen"||!audio.src||state.completingListen)return;const {start,end}=getSegmentBounds();
-  if(audio.paused){if(state.segmentEnded||(end&&audio.currentTime>=end-.15)||(!end&&audio.ended))restartListen();$("listenMessage").classList.add("hidden");try{await audio.play();$("playPause").textContent="일시중지";}catch{$("playPause").textContent="재생";}}
+  if((mode()!=="listen"&&!listenPassActive())||!audio.src||state.finishingPass)return;const {start,end}=getSegmentBounds();
+  if(audio.paused){state.creditRetryAt=0;if(state.segmentEnded||(end&&audio.currentTime>=end-.15)||(!end&&audio.ended))restartListen();$("listenMessage").classList.add("hidden");try{await audio.play();$("playPause").textContent="일시중지";}catch{$("playPause").textContent="재생";}}
   else{trackListenedTime();updatePlayedTime();audio.pause();saveListenResume();$("playPause").textContent="재생";}
 }
 function learningSnapshot(readNo){
@@ -220,11 +229,10 @@ function learningSnapshot(readNo){
   const required=requiredCounts(),isExam=isExamPrepRound(state.round);
   return {studentNo:state.student.studentNo,studentName:state.student.name,roundId:state.round.id,roundTitle:state.round.title,groupIndex:state.groupIndex,groupLabel:groupLabel(state.round,state.groupIndex),questionStart:Number(first),questionEnd:Number(last),questionRange:isExam?groupLabel(state.round,state.groupIndex):`${first}-${last}번`,readNo,requiredRecordCount:required.record,startedAtMs:Date.now(),...(isExam?{sessionIndex:state.sessionIndex}:{})};
 }
-async function completeListen(){
-  if(mode()!=="listen"||state.completingListen||state.segmentEnded)return;state.completingListen=true;trackListenedTime();updatePlayedTime();audio.pause();$("playPause").textContent="재생";
-  const duration=Math.max(0,state.activePlayedSec),length=segmentLength(),listened=listenedMediaSec(),percentage=length?Math.min(100,Math.floor(listened/length*100)):100;clearListenResume();state.lastPlayTick=0;state.segmentEnded=true;
-  if(length&&listened<length*LISTEN_PASS_RATIO){restartListen();$("listenMessage").textContent=`묶음의 절반 이상을 듣지 않아 이번 듣기는 횟수에 들어가지 않았습니다. (들은 부분 ${percentage}%)`;$("listenMessage").classList.remove("hidden");state.completingListen=false;return;}
-  const snapshot=learningSnapshot(currentReadNo()),attemptId=`listen-${uniqueId()}`;
+async function creditListenPass(){
+  if(mode()!=="listen"||passCredited()||state.completingListen||Date.now()<state.creditRetryAt)return;state.completingListen=true;state.creditRetryAt=0;state.passCreditedAt=Date.now();renderListenPercentage();showListenStatus(`이번 듣기는 ${Math.round(LISTEN_PASS_RATIO*100)}%를 넘겨 인정되었습니다. 재생은 멈추지 않고 끝까지 이어집니다.`);
+  trackListenedTime();updatePlayedTime();clearListenResume();
+  const duration=Math.max(0,state.activePlayedSec),snapshot=learningSnapshot(currentReadNo()),attemptId=`listen-${uniqueId()}`;
   try{
     const result=await runTransaction(db,async transaction=>{
       const progressRef=doc(db,"progress",progressId(snapshot.studentNo,snapshot.roundId,snapshot.groupIndex,snapshot.sessionIndex)),logRef=doc(db,"activityLogs",attemptId);
@@ -234,13 +242,32 @@ async function completeListen(){
       transaction.set(logRef,{studentNo:snapshot.studentNo,name:snapshot.studentName,roundId:snapshot.roundId,roundTitle:snapshot.roundTitle,groupIndex:snapshot.groupIndex,groupLabel:snapshot.groupLabel,questionStart:snapshot.questionStart,questionEnd:snapshot.questionEnd,questionRange:snapshot.questionRange,type:"listen",durationSec:Math.round(duration),readNo:snapshot.readNo,activityId:attemptId,createdAt:serverTimestamp()});
       return {listenCount,totalListenSec,recordCount,totalRecordSec};
     });
-    if(result){
-      Object.assign(state.progress,result);cacheCurrentProgress();renderProgress();
-      try{await loadLatestProgress();}catch(error){console.warn("듣기 저장 후 최신 진행 상황을 불러오지 못했습니다.",error);}
+    if(result){Object.assign(state.progress,result);cacheCurrentProgress();renderProgress();try{await loadLatestProgress();}catch(error){console.warn("듣기 저장 후 최신 진행 상황을 불러오지 못했습니다.",error);}}
+  }catch(error){
+    console.error("듣기 기록 저장 실패",error);state.passCreditedAt=null;state.creditRetryAt=Date.now()+10000;renderListenPercentage();hideListenStatus();
+    $("listenMessage").textContent="듣기 인정을 저장하지 못했습니다. 인터넷 연결을 확인한 뒤 음원을 다시 재생해 주세요.";$("listenMessage").classList.remove("hidden");
+  }finally{state.completingListen=false;}
+}
+function stopListenForRecord(){audio.pause();$("playPause").textContent="재생";state.lastPlayTick=0;state.segmentEnded=true;state.listenedBuckets.clear();state.mediaTracked=false;state.passCreditedAt=null;clearListenResume();$("floatingAudio").classList.add("hidden");renderListenPercentage();hideListenStatus();renderProgress();}
+function handlePassBoundary(){
+  if(state.segmentEnded||state.finishingPass)return;
+  if(mode()==="listen")return completeListen();
+  if(passCredited())stopListenForRecord();
+}
+async function completeListen(){
+  if(mode()!=="listen"||state.finishingPass||state.segmentEnded)return;state.finishingPass=true;
+  try{
+    trackListenedTime();updatePlayedTime();
+    const length=segmentLength(),listened=listenedMediaSec();
+    if(length&&listened<length*LISTEN_PASS_RATIO){
+      audio.pause();$("playPause").textContent="재생";restartListen();state.segmentEnded=true;
+      $("listenMessage").textContent=`묶음의 절반 이상을 듣지 않아 이번 듣기는 횟수에 들어가지 않았습니다. (들은 부분 ${listenPercentage()}%)`;$("listenMessage").classList.remove("hidden");
+      return;
     }
-    if(mode()==="listen")restartListen();else{state.activePlayedSec=0;state.listenedBuckets.clear();state.lastMediaTime=null;}
-  }catch(error){console.error("듣기 기록 저장 실패",error);restartListen();$("listenMessage").textContent="듣기는 끝났지만 진행 상황을 저장하지 못했습니다. 인터넷 연결을 확인한 뒤 음원을 다시 재생해 주세요.";$("listenMessage").classList.remove("hidden");}
-  finally{state.completingListen=false;}
+    if(!passCredited())await creditListenPass();
+    if(mode()!=="listen"){stopListenForRecord();return;}
+    restartListen();showListenStatus(`듣기 ${Number(state.progress?.listenCount)||0}/3회 인정. 재생을 누르면 다음 듣기가 시작됩니다.`);
+  }finally{state.completingListen=false;state.finishingPass=false;}
 }
 
 function minimumRecordingSec(){const length=isExamPrepRound(state.round)?null:segmentLength();return length?Math.min(60,Math.max(15,length*.5)):15;}
@@ -325,8 +352,8 @@ $("forward3").addEventListener("click",()=>{if(isInteractionLocked()||mode()!=="
 $("speedSelect").addEventListener("change",event=>{audio.playbackRate=Number(event.target.value);});$("recordBtn").addEventListener("click",()=>state.recording?stopRecording():startRecording());$("retrySaveBtn").addEventListener("click",uploadPendingRecording);$("deviceTestBtn").addEventListener("click",toggleDeviceTest);
 audio.addEventListener("play",()=>{state.lastPlayTick=performance.now();state.lastMediaTime=audio.currentTime;});audio.addEventListener("pause",()=>{updatePlayedTime();state.lastPlayTick=0;saveListenResume();});
 audio.addEventListener("seeking",()=>{state.seeking=true;state.lastMediaTime=null;});audio.addEventListener("seeked",()=>{state.seeking=false;state.lastMediaTime=audio.currentTime;renderListenPercentage();});
-audio.addEventListener("timeupdate",()=>{trackListenedTime();updatePlayedTime();if(!audio.paused&&Date.now()-state.lastResumeSave>=5000)saveListenResume();const {end}=getSegmentBounds();if(end&&audio.currentTime>=end-.08&&!state.segmentEnded)completeListen();else{const length=segmentLength();if(length&&!state.segmentEnded&&listenedMediaSec()>=length*LISTEN_PASS_RATIO)completeListen();}});audio.addEventListener("ended",()=>{if(!state.segmentEnded)completeListen();});
-function leavePracticePage(){trackListenedTime();updatePlayedTime();saveListenResume();if(!audio.paused)audio.pause();$("playPause").textContent="재생";const session=state.recording;if(session&&!session.manualStop&&session.recorder?.state==="recording")failActiveRecording(session,"녹음 중 화면을 벗어나 반영되지 않았습니다. 다시 녹음하세요.");}
+audio.addEventListener("timeupdate",()=>{trackListenedTime();updatePlayedTime();if(!audio.paused&&Date.now()-state.lastResumeSave>=5000)saveListenResume();const {end}=getSegmentBounds();if(end&&audio.currentTime>=end-.08)handlePassBoundary();const length=segmentLength();if(length&&mode()==="listen"&&!state.segmentEnded&&!state.finishingPass&&!passCredited()&&listenedMediaSec()>=length*LISTEN_PASS_RATIO)creditListenPass();});audio.addEventListener("ended",handlePassBoundary);
+function leavePracticePage(){trackListenedTime();updatePlayedTime();saveListenResume();if(!audio.paused)audio.pause();$("playPause").textContent="재생";if(listenPassActive())stopListenForRecord();const session=state.recording;if(session&&!session.manualStop&&session.recorder?.state==="recording")failActiveRecording(session,"녹음 중 화면을 벗어나 반영되지 않았습니다. 다시 녹음하세요.");}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)leavePracticePage();});window.addEventListener("pagehide",leavePracticePage);
 window.addEventListener("beforeunload",event=>{if(state.busy||state.pendingRecording||state.recording){event.preventDefault();event.returnValue="";}});
 window.addEventListener("unload",()=>{stopTracks(state.recording);stopTracks(state.testRecording);if(state.testAudioUrl)URL.revokeObjectURL(state.testAudioUrl);});

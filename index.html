@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f6f5f2" />
   <title>영어 듣기·읽기</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=20261112-1" />
+  <link rel="stylesheet" href="./styles.css?v=20261207-1" />
 </head>
 <body>
   <main class="app-shell student-shell">
@@ -68,7 +68,8 @@
 
         <div id="listenInfo" class="panel">
           <div id="listenResumePanel" class="row wrap student-listen-resume hidden"><span id="listenResumeText"></span><button id="restartListenBtn" class="btn small" type="button">처음부터</button></div>
-          <p class="help">묶음의 절반(50%) 이상을 들으면 자동으로 1회 인정됩니다. 건너뛴 부분은 빠집니다.</p>
+          <p class="help">묶음의 절반(50%) 이상을 들으면 자동으로 1회 인정됩니다. 재생은 멈추지 않고, 끝까지 들으면 다음 듣기로 넘어갑니다. 건너뛴 부분은 빠집니다.</p>
+          <div id="listenStatus" class="notice success hidden" role="status" aria-live="polite"></div>
           <div id="listenMessage" class="notice error hidden" role="status" aria-live="polite"></div>
           <div id="noAudioNotice" class="notice error hidden">이 묶음에는 음원이 없습니다.</div>
         </div>
@@ -114,6 +115,6 @@
   </div>
 
   <audio id="practiceAudio" preload="metadata"></audio>
-  <script type="module" src="./student.js?v=20261204-1"></script>
+  <script type="module" src="./student.js?v=20261207-1"></script>
 </body>
 </html>
